@@ -53,6 +53,21 @@ describe("BlackboardStore", () => {
     expect(board.render()).toContain("最近完成（最多 2 项）");
   });
 
+  it("returns only the most recently updated open items for prompts", async () => {
+    const clock = { now: 1_000 };
+    const board = store(5, clock);
+    await board.init();
+    for (let index = 0; index < 4; index += 1) {
+      clock.now += 1_000;
+      await board.add({ title: `任务 ${index}` });
+    }
+    clock.now += 1_000;
+    await board.add({ title: "任务 0", details: "updated" });
+
+    expect(board.activeOpenItems(2).map((item) => item.title)).toEqual(["任务 0", "任务 3"]);
+    expect(board.activeOpenItems(10)).toHaveLength(4);
+  });
+
   it("persists and reloads items", async () => {
     const dir = mkdtempSync(join(tmpdir(), "myassistant-blackboard-"));
     dirs.push(dir);

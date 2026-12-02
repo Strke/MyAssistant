@@ -197,6 +197,17 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
     createdAt: message.createdAt,
   });
 
+  const capSummary = (text: string, max: number): string => {
+    const value = text.trim();
+    if (value.length <= max) {
+      return value;
+    }
+    const cut = value.slice(0, max);
+    const breakAt = Math.max(cut.lastIndexOf("\n"), cut.lastIndexOf("。"));
+    const head = breakAt > max * 0.6 ? cut.slice(0, breakAt + 1) : cut;
+    return `${head.trimEnd()}\n…`;
+  };
+
   const loadConversationSummary = async (
     conversationId: string,
     excludeMessageIds: Set<string>,
@@ -204,7 +215,7 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
     try {
       const existing = await summaries.get(conversationId);
       if (existing) {
-        return existing;
+        return capSummary(existing, config.review.summaryMaxChars);
       }
       const recent =
         (await store.recentMessages?.(
@@ -217,7 +228,10 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
       if (prior.length === 0) {
         return "";
       }
-      const generated = (await engine.summarizeConversation(prior.map(toReviewMessage))).trim();
+      const generated = capSummary(
+        (await engine.summarizeConversation(prior.map(toReviewMessage))).trim(),
+        config.review.summaryMaxChars,
+      );
       if (generated) {
         await summaries.set(conversationId, generated);
       }
@@ -236,9 +250,10 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
     messages: ReviewConversationMessage[],
   ): Promise<string> => {
     try {
-      const updated = await summaries.update(conversationId, async (current) =>
-        engine.updateConversationSummary({ previousSummary: current, messages }),
-      );
+      const updated = await summaries.update(conversationId, async (current) => {
+        const next = await engine.updateConversationSummary({ previousSummary: current, messages });
+        return capSummary(next, config.review.summaryMaxChars);
+      });
       return updated ?? "";
     } catch (error) {
       logger?.warn({ err: error }, "conversation summary update failed; keeping previous summary");
@@ -321,6 +336,8 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
         : undefined;
 
     let decision: ReviewDecision;
+    let blackboardShown = 0;
+    let blackboardOmitted = 0;
     if (previousReply && ingested.every((item) => isAcknowledgement(item.event.content))) {
       decision = {
         related: false,
@@ -339,13 +356,17 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
         logger?.warn({ err: error }, "review retrieval failed; continuing without memory");
       }
       const relatedHits = hits.filter((hit) => !excludeMessageIds.has(hit.messageId));
-      const blackboardItems = blackboard
-        ? blackboard.list().map((item) => ({
-            id: item.id,
-            title: item.title,
-            status: item.status,
-          }))
-        : undefined;
+      const openBlackboardItems = blackboard ? blackboard.openItems() : [];
+      const activeBlackboardItems = blackboard
+        ? blackboard.activeOpenItems(config.review.blackboardPromptLimit)
+        : [];
+      const blackboardItems = activeBlackboardItems.map((item) => ({
+        id: item.id,
+        title: item.title,
+        status: item.status,
+      }));
+      blackboardShown = blackboardItems.length;
+      blackboardOmitted = Math.max(0, openBlackboardItems.length - activeBlackboardItems.length);
 
       decision = await engine.judge({
         conversationSummary: summaryUsed,
@@ -363,6 +384,7 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
           conversationId: hit.conversationId,
         })),
         blackboardItems,
+        blackboardOmitted,
       });
     }
 
@@ -492,6 +514,8 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
         alreadyDone: decision.alreadyDone,
         confidence: decision.confidence,
         blackboardAction: decision.blackboardAction,
+        blackboardShown,
+        blackboardOmitted,
         blackboardPushed: actions.pushed,
         autoReplyAllowed: replyAllowed,
         replied: actions.reply?.sent,

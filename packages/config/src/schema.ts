@@ -95,6 +95,10 @@ export const appConfigSchema = z.object({
     maxOutputChars: z.coerce.number().int().positive().max(100_000).default(12_000),
     auditPath: z.string().min(1).default("./data/asset-exec-audit.log"),
   }),
+  memory: z.object({
+    enabled: envBoolean.default(true),
+    path: z.string().min(1).default("./data/memory"),
+  }),
   daemon: z.object({
     enabled: envBoolean.default(false),
     socketPath: z.string().min(1).default("./data/assistant.sock"),
@@ -121,6 +125,7 @@ export const appConfigSchema = z.object({
     topK: z.coerce.number().int().positive().max(50).default(8),
     recentMessages: z.coerce.number().int().positive().max(50).default(15),
     summaryPath: z.string().min(1).default("./data/conversation-summaries.json"),
+    summaryMaxChars: z.coerce.number().int().positive().max(4_000).default(800),
     maxContentChars: z.coerce.number().int().positive().default(8_000),
     timeoutSeconds: z.coerce.number().int().positive().default(90),
     autoReply: envBoolean.default(false),
@@ -132,6 +137,7 @@ export const appConfigSchema = z.object({
     blackboardEnabled: envBoolean.default(false),
     blackboardPath: z.string().min(1).default("./data/blackboard.json"),
     blackboardGroupId: optionalString,
+    blackboardPromptLimit: z.coerce.number().int().positive().max(100).default(20),
     maxCompleted: z.coerce.number().int().positive().default(5),
   }),
   tasks: z
@@ -218,6 +224,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       maxOutputChars: clean(env.ASSET_EXEC_MAX_OUTPUT_CHARS),
       auditPath: clean(env.ASSET_EXEC_AUDIT_PATH),
     },
+    memory: {
+      enabled: clean(env.MEMORY_ENABLED),
+      path: clean(env.MEMORY_PATH),
+    },
     daemon: {
       enabled: clean(env.DAEMON_ENABLED),
       socketPath: clean(env.DAEMON_SOCKET_PATH),
@@ -244,6 +254,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       topK: clean(env.REVIEW_TOP_K),
       recentMessages: clean(env.REVIEW_RECENT_MESSAGES),
       summaryPath: clean(env.REVIEW_SUMMARY_PATH),
+      summaryMaxChars: clean(env.REVIEW_SUMMARY_MAX_CHARS),
       maxContentChars: clean(env.REVIEW_MAX_CONTENT_CHARS),
       timeoutSeconds: clean(env.REVIEW_TIMEOUT_SECONDS),
       autoReply: clean(env.REVIEW_AUTO_REPLY),
@@ -255,6 +266,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       blackboardEnabled: clean(env.BLACKBOARD_ENABLED),
       blackboardPath: clean(env.BLACKBOARD_PATH),
       blackboardGroupId: clean(env.BLACKBOARD_GROUP_ID),
+      blackboardPromptLimit: clean(env.BLACKBOARD_PROMPT_LIMIT),
       maxCompleted: clean(env.BLACKBOARD_MAX_COMPLETED),
     },
     tasks: {

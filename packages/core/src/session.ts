@@ -10,6 +10,7 @@ import {
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { AppConfig } from "@myassistant/config";
+import { MemoryStore } from "@myassistant/memory";
 import type { Logger } from "./logging";
 import { DEFAULT_ASSISTANT_SYSTEM_PROMPT } from "./prompt";
 
@@ -26,6 +27,8 @@ export interface CreateAssistantSessionOptions {
   newSession?: boolean;
   /** Replace the configured system prompt, for example for a task sub-agent. */
   systemPrompt?: string;
+  /** Include the durable memory boot block. Defaults to true. */
+  includeMemory?: boolean;
   /** Tool names to disable for this session. */
   excludeTools?: string[];
   logger?: Logger;
@@ -48,6 +51,19 @@ async function loadSystemPrompt(
   } catch {
     logger?.warn({ file }, "system prompt file not found, using default");
     return DEFAULT_ASSISTANT_SYSTEM_PROMPT;
+  }
+}
+
+async function loadMemoryContext(config: AppConfig, logger?: Logger): Promise<string> {
+  if (!config.memory.enabled) {
+    return "";
+  }
+  try {
+    const memory = new MemoryStore({ root: config.memory.path });
+    return await memory.loadBoot();
+  } catch (error) {
+    logger?.warn({ err: error }, "failed to load durable memory; continuing without it");
+    return "";
   }
 }
 
@@ -74,7 +90,10 @@ export async function createAssistantSession(
     );
   }
 
-  const systemPrompt = await loadSystemPrompt(config, options.systemPrompt, options.logger);
+  const basePrompt = await loadSystemPrompt(config, options.systemPrompt, options.logger);
+  const memoryContext =
+    options.includeMemory === false ? "" : await loadMemoryContext(config, options.logger);
+  const systemPrompt = [basePrompt.trim(), memoryContext.trim()].filter(Boolean).join("\n\n");
   const resourceLoader = new DefaultResourceLoader({
     cwd,
     agentDir: getAgentDir(),

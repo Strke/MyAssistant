@@ -1,6 +1,7 @@
 import { type AssetStore, createAssetExecTool, createAssetTools } from "@myassistant/assets";
 import { loadConfigFromEnvFile } from "@myassistant/config";
 import { createLogger, describeRuntime, runRepl, type ToolDefinition } from "@myassistant/core";
+import { createMemoryTools } from "@myassistant/memory";
 import {
   type ChatMessageRecord,
   createEmbedder,
@@ -12,6 +13,7 @@ import { createVaultTools, type Vault } from "@myassistant/vault";
 import { openAssetStore } from "./asset-runtime";
 import { runDaemon } from "./daemon";
 import { runDingTalkMode } from "./dingtalk-mode";
+import { openMemoryStore } from "./memory-runtime";
 import { openTaskManager } from "./task-runtime";
 import { openVault } from "./vault-runtime";
 
@@ -117,6 +119,16 @@ if (activeVault) {
         : undefined,
     }),
   );
+}
+
+if (config.memory.enabled) {
+  try {
+    const memory = await openMemoryStore(config);
+    customTools.push(...createMemoryTools(memory));
+    logger.info({ path: config.memory.path }, "memory files enabled");
+  } catch (error) {
+    logger.warn({ err: error }, "memory files disabled");
+  }
 }
 
 let taskManager: TaskManager | undefined;

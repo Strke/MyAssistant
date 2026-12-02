@@ -85,6 +85,17 @@ export class BlackboardStore {
       .map((item) => structuredClone(item));
   }
 
+  activeOpenItems(limit: number): BlackboardItem[] {
+    if (limit <= 0) {
+      return [];
+    }
+    return this.items
+      .filter((item) => item.status === "open")
+      .sort((left, right) => right.updatedAt - left.updatedAt || right.createdAt - left.createdAt)
+      .slice(0, limit)
+      .map((item) => structuredClone(item));
+  }
+
   completedItems(): BlackboardItem[] {
     return this.items
       .filter((item) => item.status === "done")

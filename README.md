@@ -213,6 +213,22 @@ npm run assets -- doctor
 
 Agent 可通过 `asset_list` / `asset_get` / `asset_connection` 查看有什么机器、怎么连、引用哪个密钥；这些工具不会返回密钥值。对显式标记 `exec=true` 的 SSH access，本地 agent 还可以调用 `asset_exec` 远程执行命令；私钥在工具内部从 vault 读取，不会进入模型上下文。资产里标记为 `ssh_key` 的密钥也会从 `vault_get` 中屏蔽，`asset_exec` 不会加载到钉钉会话。详细格式和安全限制见 [`docs/ASSETS.md`](docs/ASSETS.md)。
 
+### 长期记忆文件
+
+除 RAG 外，agent 还会维护 `data/memory/` 下的长期记忆：
+
+```text
+data/memory/
+  instructions.md       用户长期指令，启动时全文加载，agent 只读
+  notes/index.md        用户笔记索引
+  reported.md           已汇报内容，防重复
+  progress/index.md     活跃任务进度索引
+```
+
+启动时只加载 instructions + 两个索引 + reported 末尾，细节通过 `memory_read(path)` 按需读取。agent 用 `memory_note`、`memory_progress`、`memory_reported` 在干活过程中写入，只存以后查不到的结论、承诺、偏好、进度和引用，不复制原始日志/Issue 正文。详见 [`docs/MEMORY.md`](docs/MEMORY.md)。
+
+黑板判断默认只注入最近更新的 `BLACKBOARD_PROMPT_LIMIT=20` 条 open 事项，避免旧任务把 prompt 撑大。
+
 ### 任务外派
 
 Agent 可把耗时或独立任务交给后台 agent，使用内置工具：
@@ -300,6 +316,7 @@ packages/
   rag/                   # 历史聊天知识库
   vault/                 # 加密密钥库
   assets/                # 机器/设备资产库与 agent 工具
+  memory/                # 长期记忆文件与 agent 工具
   channel-dingtalk/      # 钉钉 Stream 通道
   dingtalk-dws/          # DWS 网关客户端与历史消息导入
   tasks/                 # 任务外派（AgentDispatcher）

@@ -101,6 +101,7 @@ REVIEW_TOKEN=随机长字符串
 REVIEW_TOP_K=8
 REVIEW_RECENT_MESSAGES=15
 REVIEW_SUMMARY_PATH=./data/conversation-summaries.json
+REVIEW_SUMMARY_MAX_CHARS=800
 REVIEW_MAX_CONTENT_CHARS=8000
 REVIEW_TIMEOUT_SECONDS=90
 REVIEW_AUTO_REPLY=true
@@ -113,6 +114,7 @@ BLACKBOARD_ENABLED=true
 BLACKBOARD_PATH=./data/blackboard.json
 BLACKBOARD_GROUP_ID=
 BLACKBOARD_MAX_COMPLETED=5
+BLACKBOARD_PROMPT_LIMIT=20
 ```
 
 通过 Tailscale Serve 暴露给 tailnet：
@@ -199,6 +201,7 @@ dws chat data-auth cross-org --all --grant-type timed --ttl 24h --format json
 - 已完成事项只保留最新 5 项
 - 黑板文件：A 机 `data/blackboard.json`
 - 当前 `BLACKBOARD_GROUP_ID` 留空，黑板只在本机更新，不推送
+- 判断 prompt 只注入最近更新的 `BLACKBOARD_PROMPT_LIMIT`（默认 20）条 open 事项，其余只报数量
 - 以后恢复推送时使用：`cidx7ygN7Xd06+ARqXKam58gA==`（「黑板推送」）
 - 只有黑板发生变化时才推送，避免刷屏
 
@@ -221,6 +224,8 @@ data/conversation-summaries.json
 7. 自己发送的消息仍写入 RAG，但不会触发判断、回复、黑板动作或摘要更新；非白名单会话没有自动回复，因此只合并对方消息。
 
 这样摘要会随对话持续滚动，不需要每次把最近 15 条重新压缩；`REVIEW_RECENT_MESSAGES` 只用于首次初始化摘要。
+
+摘要采用结构化字段（决定 / 承诺截止 / 未解决 / 偏好约束 / 引用），只保留结论和链接，不复制原始日志或长文本。超过 `REVIEW_SUMMARY_MAX_CHARS`（默认 800）会保留最新部分并截断。
 
 每条记录返回的是本轮更新后的摘要，写入 B 的 `reviews.jsonl` 的 `conversationSummary` 字段。
 
