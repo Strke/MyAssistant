@@ -46,6 +46,7 @@ export function createPiSubagentExecutor(
         newSession: true,
         sessionDir: join(sessionRoot, task.id),
         systemPrompt: resolvePrompt(task, options.systemPrompt),
+        includePermissions: false,
         logger: options.logger,
       });
 

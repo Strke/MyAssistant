@@ -13,6 +13,7 @@
     "@earendil-works/pi-coding-agent": "^1.6.0",
     "@myassistant/config": "*",
     "@myassistant/memory": "*",
+    "@myassistant/permissions": "*",
     "@myassistant/tasks": "*",
     "pino": "^10.4.0"
   }

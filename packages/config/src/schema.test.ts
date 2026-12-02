@@ -17,6 +17,8 @@ describe("loadConfig", () => {
     expect(config.memory.enabled).toBe(true);
     expect(config.memory.path).toBe("./data/memory");
     expect(config.memory.manifestLimit).toBe(24);
+    expect(config.permissions.enabled).toBe(true);
+    expect(config.permissions.mode).toBe("auto");
   });
 
   it("parses booleans and numbers from env strings", () => {
@@ -30,6 +32,8 @@ describe("loadConfig", () => {
     expect(config.dingtalk.enabled).toBe(true);
     expect(config.rag.topK).toBe(12);
     expect(config.vault.autoLockMinutes).toBe(30);
+    expect(config.vault.fetchAllowedHosts).toEqual([]);
+    expect(config.vault.fetchTimeoutSeconds).toBe(30);
   });
 
   it("rejects dingtalk enabled without credentials", () => {

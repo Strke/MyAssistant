@@ -232,6 +232,40 @@ data/memory/
 
 黑板判断默认只注入最近更新的 `BLACKBOARD_PROMPT_LIMIT=20` 条 open 事项，避免旧任务把 prompt 撑大。
 
+### 权限与凭证代理
+
+常驻 agent 的工具调用会经过权限层：
+
+- `allow`：直接执行
+- `ask`：生成审批请求，用户批准后重试
+- `deny`：直接拦下
+
+配置：
+
+```bash
+PERMISSIONS_ENABLED=true
+PERMISSIONS_MODE=auto
+PERMISSIONS_PATH=./data/permissions.json
+PERMISSIONS_AUDIT_PATH=./data/permissions-audit.log
+PERMISSIONS_TTL_MINUTES=30
+```
+
+审批：
+
+```bash
+npm run permissions -- list
+npm run permissions -- approve <id>
+npm run permissions -- deny <id>
+```
+
+`vault_fetch` 提供 HTTP 凭证代理：agent 使用 `${vault:name}` 占位符，工具内部注入密钥，响应中的密钥会被 redact。出站主机必须列入：
+
+```bash
+VAULT_FETCH_ALLOWED_HOSTS=api.github.com,api.openai.com
+```
+
+当前审批是 **block + approve + retry**，还不是自动挂起/恢复整个 session。完整设计见 [`docs/PERMISSIONS.md`](docs/PERMISSIONS.md)。
+
 ### 任务外派
 
 Agent 可把耗时或独立任务交给后台 agent，使用内置工具：
@@ -302,6 +336,7 @@ launchd 会在崩溃后自动重启，日志写入 `data/logs/`。运行 `daemon
 | `npm run build`              | 构建生产产物到 `dist/`      |
 | `npm run vault`              | 管理本地密钥库              |
 | `npm run assets`             | 管理机器/设备资产库         |
+| `npm run permissions`        | 查看/批准/拒绝工具审批      |
 | `npm run typecheck`          | TypeScript 类型检查         |
 | `npm run lint`               | Biome 检查                  |
 | `npm run lint:fix`           | Biome 自动修复              |
@@ -320,6 +355,7 @@ packages/
   vault/                 # 加密密钥库
   assets/                # 机器/设备资产库与 agent 工具
   memory/                # 长期记忆文件与 agent 工具
+  permissions/           # 权限策略、审批队列与凭证代理
   channel-dingtalk/      # 钉钉 Stream 通道
   dingtalk-dws/          # DWS 网关客户端与历史消息导入
   tasks/                 # 任务外派（AgentDispatcher）

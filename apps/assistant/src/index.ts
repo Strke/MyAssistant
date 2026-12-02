@@ -9,7 +9,7 @@ import {
   openRagStore,
 } from "@myassistant/rag";
 import { createTaskTools, type TaskManager } from "@myassistant/tasks";
-import { createVaultTools, type Vault } from "@myassistant/vault";
+import { createVaultFetchTool, createVaultTools, type Vault } from "@myassistant/vault";
 import { openAssetStore } from "./asset-runtime";
 import { runDaemon } from "./daemon";
 import { runDingTalkMode } from "./dingtalk-mode";
@@ -119,6 +119,19 @@ if (activeVault) {
         : undefined,
     }),
   );
+  if (config.vault.fetchAllowedHosts.length > 0) {
+    customTools.push(
+      createVaultFetchTool(activeVault, {
+        allowedHosts: config.vault.fetchAllowedHosts,
+        timeoutMs: config.vault.fetchTimeoutSeconds * 1_000,
+        maxResponseChars: config.vault.fetchMaxResponseChars,
+      }),
+    );
+    logger.info(
+      { hosts: config.vault.fetchAllowedHosts.length },
+      "vault_fetch credential proxy enabled",
+    );
+  }
 }
 
 if (config.memory.enabled) {
@@ -156,9 +169,10 @@ try {
 const activeTaskManager = taskManager;
 
 const onMessage = ragStore ? (record: ChatMessageRecord) => ragStore.addMessage(record) : undefined;
-const dingtalkTools = customTools.filter(
-  (tool) => (tool as { name?: string }).name !== "asset_exec",
-);
+const dingtalkTools = customTools.filter((tool) => {
+  const name = (tool as { name?: string }).name;
+  return name !== "asset_exec" && name !== "vault_fetch";
+});
 
 try {
   if (daemonMode) {

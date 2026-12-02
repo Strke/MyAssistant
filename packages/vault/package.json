@@ -9,6 +9,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@earendil-works/pi-coding-agent": "^1.6.0",
+    "@earendil-works/pi-schema": "^1.6.0",
     "@napi-rs/keyring": "^2.1.2",
     "@noble/ciphers": "^2.4.0",
     "@noble/hashes": "^2.4.0"

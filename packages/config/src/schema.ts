@@ -84,6 +84,9 @@ export const appConfigSchema = z.object({
     keychainService: z.string().min(1).default("com.myassistant.vault"),
     keychainAccount: z.string().min(1).default("default"),
     autoLockMinutes: z.coerce.number().int().positive().default(15),
+    fetchAllowedHosts: envCsv,
+    fetchTimeoutSeconds: z.coerce.number().int().positive().max(300).default(30),
+    fetchMaxResponseChars: z.coerce.number().int().positive().max(200_000).default(20_000),
   }),
   assets: z.object({
     enabled: envBoolean.default(true),
@@ -99,6 +102,13 @@ export const appConfigSchema = z.object({
     enabled: envBoolean.default(true),
     path: z.string().min(1).default("./data/memory"),
     manifestLimit: z.coerce.number().int().positive().max(100).default(24),
+  }),
+  permissions: z.object({
+    enabled: envBoolean.default(true),
+    mode: z.enum(["auto", "strict", "off"]).default("auto"),
+    path: z.string().min(1).default("./data/permissions.json"),
+    auditPath: z.string().min(1).default("./data/permissions-audit.log"),
+    ttlMinutes: z.coerce.number().int().positive().max(1_440).default(30),
   }),
   daemon: z.object({
     enabled: envBoolean.default(false),
@@ -214,6 +224,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       keychainService: clean(env.VAULT_KEYCHAIN_SERVICE),
       keychainAccount: clean(env.VAULT_KEYCHAIN_ACCOUNT),
       autoLockMinutes: clean(env.VAULT_AUTO_LOCK_MINUTES),
+      fetchAllowedHosts: clean(env.VAULT_FETCH_ALLOWED_HOSTS),
+      fetchTimeoutSeconds: clean(env.VAULT_FETCH_TIMEOUT_SECONDS),
+      fetchMaxResponseChars: clean(env.VAULT_FETCH_MAX_RESPONSE_CHARS),
     },
     assets: {
       enabled: clean(env.ASSETS_ENABLED),
@@ -229,6 +242,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       enabled: clean(env.MEMORY_ENABLED),
       path: clean(env.MEMORY_PATH),
       manifestLimit: clean(env.MEMORY_MANIFEST_LIMIT),
+    },
+    permissions: {
+      enabled: clean(env.PERMISSIONS_ENABLED),
+      mode: clean(env.PERMISSIONS_MODE),
+      path: clean(env.PERMISSIONS_PATH),
+      auditPath: clean(env.PERMISSIONS_AUDIT_PATH),
+      ttlMinutes: clean(env.PERMISSIONS_TTL_MINUTES),
     },
     daemon: {
       enabled: clean(env.DAEMON_ENABLED),

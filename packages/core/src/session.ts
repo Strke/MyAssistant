@@ -11,6 +11,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { AppConfig } from "@myassistant/config";
 import { MemoryStore } from "@myassistant/memory";
+import { createPermissionExtension } from "@myassistant/permissions";
 import type { Logger } from "./logging";
 import { DEFAULT_ASSISTANT_SYSTEM_PROMPT } from "./prompt";
 
@@ -29,6 +30,8 @@ export interface CreateAssistantSessionOptions {
   systemPrompt?: string;
   /** Include the durable memory boot block. Defaults to true. */
   includeMemory?: boolean;
+  /** Include the permission policy extension. Defaults to true. */
+  includePermissions?: boolean;
   /** Tool names to disable for this session. */
   excludeTools?: string[];
   logger?: Logger;
@@ -94,11 +97,27 @@ export async function createAssistantSession(
   const memoryContext =
     options.includeMemory === false ? "" : await loadMemoryContext(config, options.logger);
   const systemPrompt = [basePrompt.trim(), memoryContext.trim()].filter(Boolean).join("\n\n");
+  const permissionExtensions =
+    options.includePermissions !== false &&
+    config.permissions.enabled &&
+    config.permissions.mode !== "off"
+      ? [
+          createPermissionExtension({
+            enabled: true,
+            mode: config.permissions.mode,
+            path: config.permissions.path,
+            auditPath: config.permissions.auditPath,
+            ttlMinutes: config.permissions.ttlMinutes,
+            cwd,
+          }),
+        ]
+      : [];
   const resourceLoader = new DefaultResourceLoader({
     cwd,
     agentDir: getAgentDir(),
     systemPromptOverride: () => systemPrompt,
     appendSystemPromptOverride: () => [],
+    extensionFactories: permissionExtensions,
   });
   await resourceLoader.reload();
 

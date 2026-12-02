@@ -1,5 +1,7 @@
 export { createJsonlAuditLog } from "./audit";
 export { decryptSecret, encryptSecret } from "./crypto";
+export type { VaultFetchOptions } from "./fetch";
+export { createVaultFetchTool } from "./fetch";
 export type {
   DefaultProviderOptions,
   KeychainProviderOptions,
