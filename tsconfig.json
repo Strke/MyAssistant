@@ -10,6 +10,7 @@
       "@myassistant/memory": ["packages/memory/src/index.ts"],
       "@myassistant/permissions": ["packages/permissions/src/index.ts"],
       "@myassistant/rag": ["packages/rag/src/index.ts"],
+      "@myassistant/resources": ["packages/resources/src/index.ts"],
       "@myassistant/vault": ["packages/vault/src/index.ts"],
       "@myassistant/channel-dingtalk": ["packages/channel-dingtalk/src/index.ts"],
       "@myassistant/dingtalk-dws": ["packages/dingtalk-dws/src/index.ts"],

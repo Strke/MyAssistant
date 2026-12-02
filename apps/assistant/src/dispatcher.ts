@@ -1,13 +1,19 @@
 import { join, resolve } from "node:path";
 import { defineTool } from "@earendil-works/pi-coding-agent";
-import { num, obj, opt, str } from "@earendil-works/pi-schema";
+import { arr, bool, num, obj, opt, str } from "@earendil-works/pi-schema";
 import type { AppConfig } from "@myassistant/config";
 import { createAssistantSession, type Logger, type ToolDefinition } from "@myassistant/core";
+import type {
+  ResourceAvailability,
+  ResourceManager,
+  ResourceSnapshot,
+} from "@myassistant/resources";
 import {
   type AgentTask,
   isTerminalStatus,
   type TaskAgentInfo,
   type TaskExecutor,
+  type TaskResourceRequest,
   type TaskService,
 } from "@myassistant/tasks";
 
@@ -17,6 +23,7 @@ export interface DispatcherExecutorOptions {
   maxSubtasks?: number;
   maxDepth?: number;
   waitSeconds?: number;
+  resources?: ResourceManager;
   logger?: Logger;
 }
 
@@ -25,6 +32,7 @@ interface CreateSubtaskParams {
   brief: string;
   agent?: string;
   acceptance?: string;
+  resources?: TaskResourceRequest;
 }
 
 interface SubtaskIdParams {
@@ -33,6 +41,16 @@ interface SubtaskIdParams {
 
 interface WaitParams {
   timeoutSeconds?: number;
+}
+
+interface ListResourcesParams {
+  tags?: string;
+  refresh?: boolean;
+}
+
+interface ProbeResourceParams {
+  assetId: string;
+  refresh?: boolean;
 }
 
 function truncate(text: string, max = 2_000): string {
@@ -67,6 +85,36 @@ function formatChildren(children: AgentTask[]): string {
         `- ${child.id} [${child.status}] ${child.agentId ?? "default"}: ${child.description.slice(0, 160)}${child.output ? `\n  output: ${truncate(child.output, 400)}` : ""}${child.error ? `\n  error: ${child.error}` : ""}`,
     )
     .join("\n");
+}
+
+function formatResourceLine(item: ResourceAvailability): string {
+  const gpu = (values: { type: string; count: number; memoryGB?: number }[]): string =>
+    values.length === 0
+      ? "none"
+      : values
+          .map(
+            (value) =>
+              `${value.type} x${value.count}${value.memoryGB ? ` (${value.memoryGB}G)` : ""}`,
+          )
+          .join(", ");
+  const disks = item.disks
+    .map((disk) => `${disk.mount} ${disk.freeGB}G free/${disk.sizeGB}G`)
+    .join("; ");
+  return [
+    `- ${item.assetId}: ${item.snapshot.cpuCores}C/${item.snapshot.memoryGB}G, GPU ${gpu(item.snapshot.gpus)}`,
+    `  free ${item.freeCpuCores}C/${item.freeMemoryGB}G, GPU ${gpu(item.freeGpu)}, tasks ${item.activeTasks}/${item.maxConcurrentTasks}`,
+    `  storage ${disks || "none"}; tags ${item.tags.join(",") || "-"}${item.snapshot.error ? `; error: ${item.snapshot.error}` : ""}`,
+  ].join("\n");
+}
+
+function formatProbe(snapshot: ResourceSnapshot): string {
+  return [
+    `${snapshot.assetId}: ${snapshot.os}/${snapshot.arch}, ${snapshot.cpuCores}C/${snapshot.memoryGB}G`,
+    `GPU: ${snapshot.gpus.map((gpu) => `${gpu.type} x${gpu.count}${gpu.memoryGB ? ` (${gpu.memoryGB}G)` : ""}`).join(", ") || "none"}`,
+    `disks: ${snapshot.disks.map((disk) => `${disk.mount} ${disk.availableGB}G free/${disk.sizeGB}G`).join("; ") || "none"}`,
+    ...(snapshot.loadavg?.length ? [`load: ${snapshot.loadavg.join(" ")}`] : []),
+    ...(snapshot.error ? [`error: ${snapshot.error}`] : []),
+  ].join("\n");
 }
 
 async function waitForChildren(
@@ -111,6 +159,40 @@ function createDispatcherTools(
       }),
       agent: opt(str({ description: "Worker agent id. Defaults to the first registered worker." })),
       acceptance: opt(str({ description: "Acceptance criteria for the subtask." })),
+      resources: opt(
+        obj({
+          compute: opt(
+            obj({
+              tags: opt(
+                arr(str({ description: "Tag such as mac, linux, build, gpu, always-on." })),
+              ),
+              cpuCores: opt(num({ description: "CPU cores to reserve (default 1).", minimum: 0 })),
+              memoryGB: opt(num({ description: "Memory GB to reserve (default 2).", minimum: 0 })),
+              gpu: opt(
+                obj({
+                  type: opt(str({ description: "GPU model, e.g. A10. Omit for any GPU." })),
+                  count: opt(num({ description: "Whole GPU cards (default 1).", minimum: 1 })),
+                }),
+              ),
+              mode: opt(
+                str({
+                  description:
+                    "shared (default) reserves capacity; exclusive dedicates the whole machine.",
+                }),
+              ),
+            }),
+          ),
+          storage: opt(
+            obj({
+              tags: opt(arr(str({ description: "Tag such as ssd, workspace, nas." }))),
+              gigabytes: opt(
+                num({ description: "Storage GB to reserve (default 1).", minimum: 0 }),
+              ),
+              mode: opt(str({ description: "rw (default) or ro." })),
+            }),
+          ),
+        }),
+      ),
     }),
     execute: async (_toolCallId, rawParams) => {
       const params = rawParams as CreateSubtaskParams;
@@ -158,15 +240,31 @@ function createDispatcherTools(
           details: { created: false } as Record<string, unknown>,
         };
       }
-      const childId = await service.delegate({
-        description: `${title}\n\n${brief}`,
-        target: params.acceptance,
-        agentId,
-        parentId: task.id,
-        rootId: task.rootId ?? task.id,
-        kind: "subtask",
-        metadata: { depth: depth + 1, parentTaskId: task.id },
-      });
+      const childId = await (async () => {
+        try {
+          return await service.delegate({
+            description: `${title}\n\n${brief}`,
+            target: params.acceptance,
+            agentId,
+            parentId: task.id,
+            rootId: task.rootId ?? task.id,
+            kind: "subtask",
+            metadata: { depth: depth + 1, parentTaskId: task.id },
+            resourceRequest: params.resources,
+          });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return {
+            error: `Subtask was not created: ${message}\nAdjust the resource request, choose different tags, or report this as a blocker. Do not retry the same request blindly.`,
+          } as const;
+        }
+      })();
+      if (typeof childId !== "string") {
+        return {
+          content: [{ type: "text", text: childId.error }],
+          details: { created: false } as Record<string, unknown>,
+        };
+      }
       return {
         content: [
           {
@@ -296,12 +394,74 @@ function createDispatcherTools(
     },
   });
 
+  const listResources = defineTool({
+    name: "list_resources",
+    label: "List Resources",
+    description:
+      "List compute/storage resources with live CPU, memory, GPU, disk, load and current reservations. Call this before assigning heavy work or asking for storage.",
+    parameters: obj({
+      tags: opt(str({ description: "Comma-separated tags that must all match." })),
+      refresh: opt(bool({ description: "Ignore the probe cache and probe now." })),
+    }),
+    execute: async (_toolCallId, rawParams) => {
+      const params = rawParams as ListResourcesParams;
+      if (!options.resources) {
+        return {
+          content: [{ type: "text", text: "Resource management is not configured." }],
+          details: { count: 0 } as Record<string, unknown>,
+        };
+      }
+      const tags = (params.tags ?? "")
+        .split(",")
+        .map((tag) => tag.trim())
+        .filter(Boolean);
+      const resources = await options.resources.list({ tags, refresh: params.refresh });
+      if (resources.length === 0) {
+        return {
+          content: [{ type: "text", text: "No matching compute resources with executable SSH." }],
+          details: { count: 0 } as Record<string, unknown>,
+        };
+      }
+      return {
+        content: [{ type: "text", text: resources.map(formatResourceLine).join("\n") }],
+        details: { count: resources.length } as Record<string, unknown>,
+      };
+    },
+  });
+
+  const probeResource = defineTool({
+    name: "probe_resource",
+    label: "Probe Resource",
+    description:
+      "Probe one asset over SSH and return live CPU, memory, GPU, disk and load. Read-only.",
+    parameters: obj({
+      assetId: str({ description: "Asset id, for example mac-mini." }),
+      refresh: opt(bool({ description: "Ignore the probe cache and probe now." })),
+    }),
+    execute: async (_toolCallId, rawParams) => {
+      const params = rawParams as ProbeResourceParams;
+      if (!options.resources) {
+        return {
+          content: [{ type: "text", text: "Resource management is not configured." }],
+          details: { found: false } as Record<string, unknown>,
+        };
+      }
+      const snapshot = await options.resources.probe(params.assetId, params.refresh);
+      return {
+        content: [{ type: "text", text: formatProbe(snapshot) }],
+        details: snapshot as unknown as Record<string, unknown>,
+      };
+    },
+  });
+
   return [
     createSubtask as unknown as ToolDefinition,
     listSubtasks as unknown as ToolDefinition,
     checkSubtask as unknown as ToolDefinition,
     cancelSubtask as unknown as ToolDefinition,
     waitForSubtasks as unknown as ToolDefinition,
+    listResources as unknown as ToolDefinition,
+    probeResource as unknown as ToolDefinition,
   ];
 }
 
@@ -333,7 +493,20 @@ Rules:
 - Do not ask the user questions. Make reasonable assumptions and state them.
 - Do not include secrets or credentials in subtask briefs.
 - When all subtasks are terminal, return a final report with: completed work, key results, artifacts/links, failures/blockers, and recommended next actions.
-- Do not claim success if subtasks failed or are still running.`;
+- Do not claim success if subtasks failed or are still running.
+${
+  options.resources
+    ? `
+Resource allocation:
+- Call list_resources (or probe_resource) before assigning heavy work, GPUs, or storage.
+- Add resources to create_subtask only when the work needs a machine class or disk capacity. Light tasks can omit resources.
+- Default compute mode is shared; multiple light tasks may share one machine. Use exclusive for builds, benchmarks, large test suites, or GPU work.
+- GPUs are allocated as whole cards. Do not assume vGPU, MIG, containers or VM slicing.
+- Storage is reserved in GB and exposed as a per-task directory; the task may create files only under its allocation path.
+- No oversubscription, preemption or migration. If create_subtask reports a resource shortage, reduce demand, change tags, or report it as a blocker. Do not retry the same request blindly.
+`
+    : "\nResource allocation is not configured. Do not pass resources to create_subtask.\n"
+}`;
 }
 
 export class DispatcherExecutor implements TaskExecutor {

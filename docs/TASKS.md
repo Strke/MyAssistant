@@ -78,12 +78,25 @@ list_tasks(status?)
 Dispatcher 可见：
 
 ```text
-create_subtask(title, brief, agent?, acceptance?)
+create_subtask(title, brief, agent?, acceptance?, resources?)
 list_subtasks()
 check_subtask(taskId)
 cancel_subtask(taskId)
 wait_for_subtasks(timeoutSeconds?)
+list_resources(tags?, refresh?)
+probe_resource(assetId, refresh?)
 ```
+
+`create_subtask` 可以声明计算/存储需求，例如：
+
+```json
+{
+  "compute": { "tags": ["linux"], "cpuCores": 4, "memoryGB": 8, "mode": "shared" },
+  "storage": { "tags": ["ssd"], "gigabytes": 10, "mode": "rw" }
+}
+```
+
+Dispatcher 只声明需求；`TaskManager` 在任务入队前调用 `ResourceManager` 分配资源，任务结束/失败/取消时释放。资源不足时 `create_subtask` 返回错误文本，Dispatcher 应降低需求、换标签或报告 blocked。详见 [`RESOURCES.md`](RESOURCES.md)。
 
 `delegate_task` 默认 agent：
 
@@ -99,12 +112,13 @@ TASKS_DEFAULT_AGENT=dispatcher
 1. Assistant 总结成自包含 task brief
 2. delegate_task 给 dispatcher，创建 parent task
 3. Dispatcher 拆成 subtasks
-4. create_subtask 为每个子任务创建 child task
-5. Worker 执行，结果写回 child
-6. Dispatcher 调 wait_for_subtasks
-7. 全部 terminal 后，Dispatcher 写最终报告
-8. Parent task 成功/失败
-9. Assistant 通过通知或 check_task 看到结果
+4. create_subtask 为每个子任务声明资源需求
+5. TaskManager 分配资源；失败则子任务不创建
+6. Worker 执行，结果写回 child
+7. Dispatcher 调 wait_for_subtasks
+8. 全部 terminal 后，Dispatcher 写最终报告
+9. Parent task 成功/失败，资源租约释放
+10. Assistant 通过通知或 check_task 看到结果
 ```
 
 Dispatcher 不在第一步就阻塞等待；它通过 `wait_for_subtasks` 分段等待。  
@@ -155,6 +169,7 @@ TASKS_TIMEOUT_MINUTES=30
 - 父任务超时：`TASKS_TIMEOUT_MINUTES`
 - Dispatcher 只能派发给注册过的 worker
 - Dispatcher 不加载 `bash` / `write` / `edit` / `asset_exec` / `vault_get` / `vault_fetch`
+- 分配了资源的 worker 会拿到一个只覆盖该任务资产的受限 `asset_exec`；命令审计写入 `ASSET_EXEC_AUDIT_PATH`
 - Dispatcher 不直接面向用户；不能向用户提问
 - 子任务 brief 不允许包含密钥
 - `delegate_task` 仍然经过权限审批；批准父任务后，子任务不再逐个审批

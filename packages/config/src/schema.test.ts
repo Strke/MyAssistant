@@ -16,6 +16,10 @@ describe("loadConfig", () => {
     expect(config.assets.path).toBe("./data/assets.json");
     expect(config.assetExec.enabled).toBe(false);
     expect(config.assetExec.timeoutSeconds).toBe(60);
+    expect(config.resources.enabled).toBe(true);
+    expect(config.resources.probeTtlMinutes).toBe(15);
+    expect(config.resources.probePath).toBe("./data/resource-probes.json");
+    expect(config.resources.allocationsPath).toBe("./data/resource-allocations.json");
     expect(config.memory.enabled).toBe(true);
     expect(config.memory.path).toBe("./data/memory");
     expect(config.memory.manifestLimit).toBe(24);

@@ -10,6 +10,7 @@ import {
   type AssetAccessInput,
   type AssetInput,
   type AssetKind,
+  type AssetResourcePolicy,
   type AssetStatus,
   SECRET_KINDS,
   type SecretKind,
@@ -139,6 +140,44 @@ function normalizeAccess(
   };
 }
 
+function normalizeResourcePolicy(
+  input: AssetResourcePolicy | undefined,
+): AssetResourcePolicy | undefined {
+  if (!input) {
+    return undefined;
+  }
+  const taskRoot = clean(input.taskRoot);
+  const maxConcurrentTasks = input.maxConcurrentTasks;
+  if (
+    maxConcurrentTasks !== undefined &&
+    (!Number.isInteger(maxConcurrentTasks) || maxConcurrentTasks <= 0)
+  ) {
+    throw new Error("resourcePolicy.maxConcurrentTasks must be a positive integer.");
+  }
+  for (const [key, value] of [
+    ["reservedCpuCores", input.reservedCpuCores],
+    ["reservedMemoryGB", input.reservedMemoryGB],
+  ] as const) {
+    if (value !== undefined && (!Number.isFinite(value) || value < 0)) {
+      throw new Error(`resourcePolicy.${key} must be a non-negative number.`);
+    }
+  }
+  if (
+    !taskRoot &&
+    maxConcurrentTasks === undefined &&
+    input.reservedCpuCores === undefined &&
+    input.reservedMemoryGB === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    taskRoot,
+    maxConcurrentTasks,
+    reservedCpuCores: input.reservedCpuCores,
+    reservedMemoryGB: input.reservedMemoryGB,
+  };
+}
+
 function normalizeAsset(input: AssetInput, existing: Asset | undefined, now: number): Asset {
   const id = normalizeId(input.id);
   const name = clean(input.name);
@@ -167,6 +206,7 @@ function normalizeAsset(input: AssetInput, existing: Asset | undefined, now: num
     location: clean(input.location),
     notes: clean(input.notes),
     access,
+    resourcePolicy: normalizeResourcePolicy(input.resourcePolicy),
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   };

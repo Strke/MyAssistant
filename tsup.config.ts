@@ -4,6 +4,7 @@ export default defineConfig({
   entry: {
     assistant: "apps/assistant/src/index.ts",
     assets: "apps/assistant/src/asset-cli.ts",
+    resources: "apps/assistant/src/resource-cli.ts",
     permissions: "apps/assistant/src/permission-cli.ts",
     vault: "apps/assistant/src/cli.ts",
     client: "apps/assistant/src/client.ts",

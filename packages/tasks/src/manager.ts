@@ -8,6 +8,7 @@ import type {
   NewAgentTask,
   TaskAgentInfo,
   TaskExecutor,
+  TaskResourceAllocator,
   TaskService,
   TaskUpdateEvent,
   TaskUpdateListener,
@@ -19,6 +20,7 @@ export interface TaskManagerOptions {
   executor: TaskExecutor;
   backend: DispatcherBackend;
   backendFor?: (agentId?: string) => DispatcherBackend;
+  resourceAllocator?: TaskResourceAllocator;
   agents?: TaskAgentInfo[];
   defaultAgentId?: string;
   concurrency?: number;
@@ -54,6 +56,7 @@ export class TaskManager implements TaskService {
   private readonly executor: TaskExecutor;
   private readonly backend: DispatcherBackend;
   private readonly backendFor?: (agentId?: string) => DispatcherBackend;
+  private readonly resourceAllocator?: TaskResourceAllocator;
   private readonly agents: TaskAgentInfo[];
   private readonly defaultAgentId: string;
   private readonly concurrency: number;
@@ -76,6 +79,7 @@ export class TaskManager implements TaskService {
     this.executor = options.executor;
     this.backend = options.backend;
     this.backendFor = options.backendFor;
+    this.resourceAllocator = options.resourceAllocator;
     this.agents = options.agents ?? [];
     this.defaultAgentId = options.defaultAgentId?.trim() || "pi-local";
     this.concurrency = Math.max(1, options.concurrency ?? 2);
@@ -135,9 +139,21 @@ export class TaskManager implements TaskService {
       updatedAt: timestamp,
       notify: input.notify,
       metadata: input.metadata,
+      resourceRequest: input.resourceRequest,
     };
 
-    await this.store.save(task);
+    if (input.resourceRequest && !this.resourceAllocator) {
+      throw new Error("Resource allocation is not configured.");
+    }
+    if (input.resourceRequest && this.resourceAllocator) {
+      task.resourceAllocations = await this.resourceAllocator.allocate(id, input.resourceRequest);
+    }
+    try {
+      await this.store.save(task);
+    } catch (error) {
+      await this.releaseResources(task.id);
+      throw error;
+    }
     if (this.closed) {
       task.status = "cancelled";
       task.error = "Cancelled because the assistant is shutting down.";
@@ -145,6 +161,7 @@ export class TaskManager implements TaskService {
       task.updatedAt = task.finishedAt;
       this.cancelled.add(task.id);
       await this.saveQuietly(task);
+      await this.releaseResources(task.id);
       throw new Error("Task manager is shutting down.");
     }
     this.emit(task, "pending");
@@ -183,6 +200,7 @@ export class TaskManager implements TaskService {
       await this.save(task);
       this.emit(task, previous);
       await this.prune();
+      await this.releaseResources(taskId);
       return true;
     }
 
@@ -195,6 +213,14 @@ export class TaskManager implements TaskService {
     await this.save(task);
     this.emit(task, previous);
     running?.controller.abort(new Error("Task cancelled."));
+    if (running) {
+      void running.promise.then(
+        () => this.releaseResources(taskId),
+        () => this.releaseResources(taskId),
+      );
+    } else {
+      await this.releaseResources(taskId);
+    }
     return true;
   }
 
@@ -264,6 +290,7 @@ export class TaskManager implements TaskService {
       this.cancelled.add(taskId);
       await this.save(task);
       this.emit(task, previous);
+      await this.releaseResources(taskId);
     }
     this.queue.length = 0;
 
@@ -282,6 +309,7 @@ export class TaskManager implements TaskService {
       await this.save(task);
       this.emit(task, previous);
       running.controller.abort(new Error("Task manager shutting down."));
+      await this.releaseResources(taskId);
     }
 
     const waits = [...this.running.values()].map((running) => running.promise);
@@ -318,6 +346,7 @@ export class TaskManager implements TaskService {
       task.updatedAt = task.finishedAt;
       await this.save(task);
       this.emit(task, previous);
+      await this.releaseResources(task.id);
     }
     await this.prune();
   }
@@ -363,6 +392,7 @@ export class TaskManager implements TaskService {
           task.updatedAt = task.finishedAt;
           await this.saveQuietly(task);
           this.emit(task, previous);
+          await this.releaseResources(task.id);
           continue;
         }
         if (this.closed) {
@@ -372,6 +402,7 @@ export class TaskManager implements TaskService {
           task.updatedAt = task.finishedAt;
           this.cancelled.add(task.id);
           await this.saveQuietly(task);
+          await this.releaseResources(task.id);
           break;
         }
 
@@ -414,6 +445,7 @@ export class TaskManager implements TaskService {
     try {
       const output = await this.executor.run(task, running.controller.signal);
       if (this.cancelled.has(task.id) || task.status === "cancelled") {
+        await this.releaseResources(task.id);
         return;
       }
       if (running.timedOut) {
@@ -426,6 +458,7 @@ export class TaskManager implements TaskService {
       task.updatedAt = task.finishedAt;
     } catch (error) {
       if (this.cancelled.has(task.id) || task.status === "cancelled") {
+        await this.releaseResources(task.id);
         return;
       }
       task.status = "failed";
@@ -442,7 +475,19 @@ export class TaskManager implements TaskService {
 
     await this.saveQuietly(task);
     this.emit(task, "running");
+    await this.releaseResources(task.id);
     await this.prune();
+  }
+
+  private async releaseResources(taskId: string): Promise<void> {
+    if (!this.resourceAllocator) {
+      return;
+    }
+    try {
+      await this.resourceAllocator.release(taskId);
+    } catch (error) {
+      this.reportError(error);
+    }
   }
 
   private async save(task: AgentTask): Promise<void> {

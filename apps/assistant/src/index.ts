@@ -8,14 +8,17 @@ import {
   createMemorySearchTool,
   openRagStore,
 } from "@myassistant/rag";
+import { createResourceTools, type ResourceManager } from "@myassistant/resources";
 import { createTaskTools, type TaskManager } from "@myassistant/tasks";
 import { createVaultFetchTool, createVaultTools, type Vault } from "@myassistant/vault";
 import { openAssetStore } from "./asset-runtime";
 import { runDaemon } from "./daemon";
 import { runDingTalkMode } from "./dingtalk-mode";
 import { openMemoryStore } from "./memory-runtime";
+import { openResourceManager } from "./resource-runtime";
 import { openTaskManager } from "./task-runtime";
 import { openVault } from "./vault-runtime";
+import { createWorkerToolFactory } from "./worker-tools";
 
 const config = loadConfigFromEnvFile();
 const logger = createLogger({ level: config.app.logLevel });
@@ -98,6 +101,22 @@ if (config.assets.enabled) {
   }
 }
 
+let resourceManager: ResourceManager | undefined;
+if (inventory && activeVault) {
+  try {
+    resourceManager = await openResourceManager(config, {
+      assets: inventory,
+      secrets: activeVault,
+      logger,
+    });
+    if (resourceManager) {
+      customTools.push(...createResourceTools(resourceManager));
+    }
+  } catch (error) {
+    logger.warn({ err: error }, "resource management disabled");
+  }
+}
+
 if (activeVault) {
   const protectedInventory = inventory;
   customTools.push(
@@ -150,6 +169,11 @@ try {
     onError: (error) => {
       logger.error({ err: error }, "task manager error");
     },
+    resources: resourceManager,
+    workerToolsForTask:
+      inventory && activeVault
+        ? createWorkerToolFactory(config, inventory, activeVault)
+        : undefined,
     logger,
   });
   if (taskManager) {
@@ -171,7 +195,12 @@ const activeTaskManager = taskManager;
 const onMessage = ragStore ? (record: ChatMessageRecord) => ragStore.addMessage(record) : undefined;
 const dingtalkTools = customTools.filter((tool) => {
   const name = (tool as { name?: string }).name;
-  return name !== "asset_exec" && name !== "vault_fetch";
+  return (
+    name !== "asset_exec" &&
+    name !== "vault_fetch" &&
+    name !== "list_resources" &&
+    name !== "probe_resource"
+  );
 });
 
 try {

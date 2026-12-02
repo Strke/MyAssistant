@@ -9,6 +9,7 @@ export default defineConfig({
       "@myassistant/config": resolvePath("./packages/config/src/index.ts"),
       "@myassistant/core": resolvePath("./packages/core/src/index.ts"),
       "@myassistant/rag": resolvePath("./packages/rag/src/index.ts"),
+      "@myassistant/resources": resolvePath("./packages/resources/src/index.ts"),
       "@myassistant/vault": resolvePath("./packages/vault/src/index.ts"),
       "@myassistant/channel-dingtalk": resolvePath("./packages/channel-dingtalk/src/index.ts"),
       "@myassistant/dingtalk-dws": resolvePath("./packages/dingtalk-dws/src/index.ts"),

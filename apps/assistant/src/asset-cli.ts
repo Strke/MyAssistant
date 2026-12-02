@@ -38,6 +38,10 @@ Options for add/update:
   --os <os>
   --location <location>
   --notes <text>
+  --task-root <path>                  Resource policy: task workspace on this asset
+  --max-tasks <n>                     Resource policy: max concurrent tasks
+  --reserve-cpu <n>                   Resource policy: CPU cores reserved for the OS
+  --reserve-memory <n>                Resource policy: memory GB reserved for the OS
   --access <spec>                     Repeatable. Example:
                                       ssh:label=tailscale,host=10.0.0.2,port=22,user=renze.lin,secret=macmini_ssh,secretKind=ssh_key,exec=true
                                       Keys: label, host, port, user, secret, secretKind, exec, command, notes
@@ -93,6 +97,17 @@ function parseIntOption(value: string | undefined, name: string): number | undef
   const parsed = Number(value);
   if (!Number.isInteger(parsed)) {
     throw new Error(`${name} must be an integer.`);
+  }
+  return parsed;
+}
+
+function parseNumberOption(value: string | undefined, name: string): number | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new Error(`${name} must be a non-negative number.`);
   }
   return parsed;
 }
@@ -156,6 +171,23 @@ function buildInput(id: string, args: ParsedArgs, existing: Asset | undefined): 
   const addresses = all(args, "address");
   const tags = all(args, "tag");
   const access = parseAccessArgs(args);
+  const taskRoot = one(args, "task-root");
+  const maxConcurrentTasks = parseIntOption(one(args, "max-tasks"), "max-tasks");
+  const reservedCpuCores = parseNumberOption(one(args, "reserve-cpu"), "reserve-cpu");
+  const reservedMemoryGB = parseNumberOption(one(args, "reserve-memory"), "reserve-memory");
+  const resourcePolicy =
+    taskRoot !== undefined ||
+    maxConcurrentTasks !== undefined ||
+    reservedCpuCores !== undefined ||
+    reservedMemoryGB !== undefined
+      ? {
+          ...existing?.resourcePolicy,
+          taskRoot: taskRoot ?? existing?.resourcePolicy?.taskRoot,
+          maxConcurrentTasks: maxConcurrentTasks ?? existing?.resourcePolicy?.maxConcurrentTasks,
+          reservedCpuCores: reservedCpuCores ?? existing?.resourcePolicy?.reservedCpuCores,
+          reservedMemoryGB: reservedMemoryGB ?? existing?.resourcePolicy?.reservedMemoryGB,
+        }
+      : existing?.resourcePolicy;
   return {
     id,
     name,
@@ -167,6 +199,7 @@ function buildInput(id: string, args: ParsedArgs, existing: Asset | undefined): 
     location: one(args, "location") ?? existing?.location,
     notes: one(args, "notes") ?? existing?.notes,
     access: access ?? existing?.access,
+    resourcePolicy,
   };
 }
 
@@ -187,6 +220,12 @@ function formatAsset(asset: Asset): string {
   }
   if (asset.notes) {
     lines.push(`  notes: ${asset.notes}`);
+  }
+  if (asset.resourcePolicy) {
+    const policy = asset.resourcePolicy;
+    lines.push(
+      `  resourcePolicy: taskRoot=${policy.taskRoot ?? "-"} maxTasks=${policy.maxConcurrentTasks ?? "-"} reserveCpu=${policy.reservedCpuCores ?? "-"} reserveMemGB=${policy.reservedMemoryGB ?? "-"}`,
+    );
   }
   if (asset.access.length === 0) {
     lines.push("  access: -");

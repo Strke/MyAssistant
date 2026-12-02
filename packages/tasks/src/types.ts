@@ -18,6 +18,48 @@ export interface TaskNotificationTarget {
   conversationId: string;
 }
 
+export interface TaskGpuRequest {
+  type?: string;
+  count?: number;
+}
+
+export interface TaskResourceRequest {
+  compute?: {
+    tags?: string[];
+    cpuCores?: number;
+    memoryGB?: number;
+    gpu?: TaskGpuRequest;
+    mode?: "shared" | "exclusive";
+  };
+  storage?: {
+    tags?: string[];
+    gigabytes?: number;
+    mode?: "ro" | "rw";
+  };
+}
+
+export interface TaskResourceAllocation {
+  id: string;
+  taskId: string;
+  kind: "compute" | "storage";
+  assetId: string;
+  accessId?: string;
+  mode?: "shared" | "exclusive" | "ro" | "rw";
+  cpuCores?: number;
+  memoryGB?: number;
+  gpu?: Array<{ type: string; count: number; memoryGB?: number }>;
+  storageGB?: number;
+  mount?: string;
+  path?: string;
+  taskRoot?: string;
+  createdAt: number;
+}
+
+export interface TaskResourceAllocator {
+  allocate(taskId: string, request: TaskResourceRequest): Promise<TaskResourceAllocation[]>;
+  release(taskId: string): Promise<void>;
+}
+
 export interface AgentTask {
   id: string;
   /** Parent task when this is a subtask. */
@@ -39,6 +81,8 @@ export interface AgentTask {
   error?: string;
   notify?: TaskNotificationTarget;
   metadata?: Record<string, unknown>;
+  resourceRequest?: TaskResourceRequest;
+  resourceAllocations?: TaskResourceAllocation[];
 }
 
 export interface NewAgentTask {
@@ -50,6 +94,7 @@ export interface NewAgentTask {
   kind?: AgentTaskKind;
   notify?: TaskNotificationTarget;
   metadata?: Record<string, unknown>;
+  resourceRequest?: TaskResourceRequest;
 }
 
 export interface AgentTaskResult {

@@ -1,0 +1,17 @@
+{
+  "name": "@myassistant/resources",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@myassistant/assets": "*",
+    "@myassistant/tasks": "*",
+    "@earendil-works/pi-coding-agent": "^1.6.0",
+    "@earendil-works/pi-schema": "^1.6.0"
+  }
+}

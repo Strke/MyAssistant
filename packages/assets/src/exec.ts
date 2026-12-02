@@ -11,13 +11,26 @@ export interface SecretReader {
   get(name: string): Promise<string | undefined>;
 }
 
-export interface AssetExecOptions {
-  enabled: boolean;
+export interface AssetCommandOptions {
   timeoutMs: number;
   maxOutputChars: number;
-  auditPath?: string;
   sshBin?: string;
   now?: () => number;
+}
+
+export interface AssetExecOptions extends AssetCommandOptions {
+  enabled: boolean;
+  auditPath?: string;
+}
+
+export interface AssetCommandResult {
+  exitCode: number | null;
+  signal?: NodeJS.Signals | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  durationMs: number;
+  error?: string;
 }
 
 interface AssetExecParams {
@@ -105,7 +118,7 @@ async function runSsh(
   access: AssetAccess,
   key: string,
   command: string,
-  options: AssetExecOptions,
+  options: AssetCommandOptions,
 ): Promise<ExecResult> {
   const host = access.host ?? asset.addresses[0];
   if (!host) {
@@ -251,6 +264,32 @@ async function runSsh(
   } finally {
     await rm(keyDir, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+export async function runAssetCommand(
+  asset: Asset,
+  access: AssetAccess,
+  secrets: SecretReader,
+  command: string,
+  options: AssetCommandOptions,
+): Promise<AssetCommandResult> {
+  if (access.method !== "ssh") {
+    throw new Error(`Asset command requires SSH; ${access.id} uses ${access.method}.`);
+  }
+  if (access.secretKind !== "ssh_key" || !access.secretName) {
+    throw new Error(`Asset command requires an ssh_key secret; ${access.id} is not configured.`);
+  }
+  if (!access.execEnabled) {
+    throw new Error(`Execution is not enabled for ${asset.id}/${access.id}.`);
+  }
+  const key = await secrets.get(access.secretName);
+  if (!key) {
+    throw new Error(`Vault secret not found: ${access.secretName}`);
+  }
+  if (!key.includes("PRIVATE KEY-----")) {
+    throw new Error(`Vault secret ${access.secretName} does not look like a private key.`);
+  }
+  return runSsh(asset, access, key, command, options);
 }
 
 function formatResult(result: ExecResult): string {

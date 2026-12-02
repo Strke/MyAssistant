@@ -1,8 +1,10 @@
 import { dirname, resolve } from "node:path";
 import { AgentRegistry, RoutingTaskExecutor } from "@myassistant/agents";
 import type { AppConfig } from "@myassistant/config";
-import { createPiSubagentExecutor, type Logger } from "@myassistant/core";
+import { createPiSubagentExecutor, type Logger, type ToolDefinition } from "@myassistant/core";
+import type { ResourceManager } from "@myassistant/resources";
 import {
+  type AgentTask,
   createHttpTaskExecutor,
   createPiRpcExecutor,
   type DispatcherBackend,
@@ -15,14 +17,21 @@ import { DispatcherExecutor } from "./dispatcher";
 export interface OpenTaskManagerOptions {
   onError?: (error: unknown) => void;
   logger?: Logger;
+  resources?: ResourceManager;
+  workerToolsForTask?: (task: AgentTask) => ToolDefinition[] | Promise<ToolDefinition[]>;
 }
 
-function createExecutor(config: AppConfig, logger?: Logger): TaskExecutor {
+function createExecutor(
+  config: AppConfig,
+  logger?: Logger,
+  workerToolsForTask?: (task: AgentTask) => ToolDefinition[] | Promise<ToolDefinition[]>,
+): TaskExecutor {
   switch (config.tasks.backend) {
     case "local":
     case "pi-subagent":
       return createPiSubagentExecutor(config, {
         sessionRoot: resolve(config.tasks.sessionDir),
+        toolsForTask: workerToolsForTask,
         logger,
       });
     case "pi-rpc":
@@ -73,7 +82,7 @@ export async function openTaskManager(
     name: workerId === "pi-local" ? "Local Pi Worker" : `${workerId} worker`,
     description: `Default worker using the ${config.tasks.backend} task backend.`,
     capabilities: ["coding", "files", "shell"],
-    executor: createExecutor(config, logger),
+    executor: createExecutor(config, logger, options.workerToolsForTask),
     backend: config.tasks.backend,
   });
 
@@ -86,6 +95,7 @@ export async function openTaskManager(
       maxSubtasks: config.tasks.maxSubtasks,
       maxDepth: config.tasks.maxDepth,
       waitSeconds: config.tasks.dispatcherWaitSeconds,
+      resources: options.resources,
       logger,
     });
     registry.register({
@@ -128,6 +138,7 @@ export async function openTaskManager(
     executor: new RoutingTaskExecutor(registry, defaultAgentId),
     backend: config.tasks.backend,
     backendFor: (agentId) => registry.backendFor(agentId ?? defaultAgentId),
+    resourceAllocator: options.resources,
     agents: registry.infos(),
     defaultAgentId,
     concurrency,
@@ -136,6 +147,16 @@ export async function openTaskManager(
     onError: options.onError,
   });
   await manager.init();
+  if (options.resources) {
+    const tasks = await manager.list();
+    await options.resources.reconcile(
+      new Set(
+        tasks
+          .filter((task) => task.status === "pending" || task.status === "running")
+          .map((task) => task.id),
+      ),
+    );
+  }
   dispatcher?.setTaskService(manager);
   logger?.info(
     {

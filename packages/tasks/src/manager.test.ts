@@ -4,7 +4,13 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { TaskManager } from "./manager";
 import { JsonTaskStore } from "./store";
-import type { AgentTask, TaskExecutor } from "./types";
+import type {
+  AgentTask,
+  TaskExecutor,
+  TaskResourceAllocation,
+  TaskResourceAllocator,
+  TaskResourceRequest,
+} from "./types";
 
 class TestExecutor implements TaskExecutor {
   active = 0;
@@ -62,6 +68,35 @@ class TestExecutor implements TaskExecutor {
     } finally {
       this.active -= 1;
     }
+  }
+}
+
+class TestAllocator implements TaskResourceAllocator {
+  readonly events: string[] = [];
+  readonly allocations = new Map<string, TaskResourceAllocation[]>();
+  fail: Error | undefined;
+
+  async allocate(taskId: string, request: TaskResourceRequest): Promise<TaskResourceAllocation[]> {
+    if (this.fail) {
+      throw this.fail;
+    }
+    const allocation: TaskResourceAllocation = {
+      id: `alloc-${taskId}`,
+      taskId,
+      kind: "compute",
+      assetId: "test-host",
+      cpuCores: request.compute?.cpuCores ?? 1,
+      memoryGB: request.compute?.memoryGB ?? 1,
+      createdAt: 1,
+    };
+    this.events.push(`allocate:${taskId}`);
+    this.allocations.set(taskId, [allocation]);
+    return [allocation];
+  }
+
+  async release(taskId: string): Promise<void> {
+    this.events.push(`release:${taskId}`);
+    this.allocations.delete(taskId);
   }
 }
 
@@ -346,6 +381,92 @@ describe("TaskManager", () => {
     await expect(manager.delegate({ description: "bad", agentId: "missing" })).rejects.toThrow(
       "Unknown task agent",
     );
+    await manager.close();
+  });
+
+  it("allocates resources before enqueueing and releases them on completion", async () => {
+    const allocator = new TestAllocator();
+    const manager = new TaskManager({
+      store: new JsonTaskStore(tempTaskPath()),
+      executor: new TestExecutor(),
+      backend: "local",
+      resourceAllocator: allocator,
+    });
+    await manager.init();
+
+    const id = await manager.delegate({
+      description: "resource task",
+      resourceRequest: { compute: { cpuCores: 2, memoryGB: 4 } },
+    });
+    expect(allocator.events).toEqual([`allocate:${id}`]);
+
+    const task = await waitFor(async () => {
+      const current = await manager.get(id);
+      return current?.status === "succeeded" ? current : undefined;
+    });
+    expect(task.resourceAllocations).toEqual([
+      {
+        id: `alloc-${id}`,
+        taskId: id,
+        kind: "compute",
+        assetId: "test-host",
+        cpuCores: 2,
+        memoryGB: 4,
+        createdAt: 1,
+      },
+    ]);
+    await waitFor(async () => (allocator.events.includes(`release:${id}`) ? true : undefined));
+    expect(allocator.allocations.has(id)).toBe(false);
+    await manager.close();
+  });
+
+  it("does not create a task when resource allocation fails", async () => {
+    const allocator = new TestAllocator();
+    allocator.fail = new Error("no free GPU");
+    const manager = new TaskManager({
+      store: new JsonTaskStore(tempTaskPath()),
+      executor: new TestExecutor(),
+      backend: "local",
+      resourceAllocator: allocator,
+    });
+    await manager.init();
+
+    await expect(
+      manager.delegate({
+        description: "gpu task",
+        resourceRequest: { compute: { gpu: { count: 1 } } },
+      }),
+    ).rejects.toThrow("no free GPU");
+    expect(await manager.list()).toEqual([]);
+    expect(allocator.events).toEqual([]);
+    await manager.close();
+  });
+
+  it("releases resources when a pending task is cancelled", async () => {
+    const executor = new TestExecutor();
+    const allocator = new TestAllocator();
+    const manager = new TaskManager({
+      store: new JsonTaskStore(tempTaskPath()),
+      executor,
+      backend: "local",
+      concurrency: 1,
+      resourceAllocator: allocator,
+    });
+    await manager.init();
+
+    executor.blockAll = true;
+    const runningId = await manager.delegate({ description: "running" });
+    const queuedId = await manager.delegate({
+      description: "queued",
+      resourceRequest: { compute: { cpuCores: 1 } },
+    });
+    expect(allocator.allocations.has(queuedId)).toBe(true);
+
+    expect(await manager.cancel(queuedId)).toBe(true);
+    expect(allocator.allocations.has(queuedId)).toBe(false);
+    expect(allocator.events).toContain(`release:${queuedId}`);
+
+    executor.release(runningId);
     await manager.close();
   });
 });

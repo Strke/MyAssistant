@@ -1,4 +1,5 @@
 import { join, resolve } from "node:path";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { AppConfig } from "@myassistant/config";
 import type { AgentTask, TaskExecutor } from "@myassistant/tasks";
 import type { Logger } from "./logging";
@@ -9,6 +10,8 @@ export interface PiSubagentExecutorOptions {
   sessionRoot?: string;
   /** Override the worker system prompt. */
   systemPrompt?: string | ((task: AgentTask) => string);
+  /** Extra tools scoped to the task, for example asset_exec for its allocation. */
+  toolsForTask?: (task: AgentTask) => ToolDefinition[] | Promise<ToolDefinition[]>;
   logger?: Logger;
 }
 
@@ -41,11 +44,14 @@ export function createPiSubagentExecutor(
   return {
     async run(task, signal) {
       signal.throwIfAborted();
+      const taskTools = options.toolsForTask ? await options.toolsForTask(task) : undefined;
+      signal.throwIfAborted();
       const { session } = await createAssistantSession({
         config,
         newSession: true,
         sessionDir: join(sessionRoot, task.id),
         systemPrompt: resolvePrompt(task, options.systemPrompt),
+        customTools: taskTools,
         includePermissions: false,
         logger: options.logger,
       });
@@ -61,9 +67,43 @@ export function createPiSubagentExecutor(
       signal.addEventListener("abort", onAbort, { once: true });
 
       try {
-        const prompt = task.target
-          ? `Target: ${task.target}\n\nTask:\n${task.description}`
-          : task.description;
+        const allocationText = task.resourceAllocations?.length
+          ? [
+              "Resource allocations:",
+              ...task.resourceAllocations.map((allocation) =>
+                [
+                  `- ${allocation.kind} on ${allocation.assetId}`,
+                  allocation.accessId ? `accessId=${allocation.accessId}` : undefined,
+                  allocation.mode ? `mode=${allocation.mode}` : undefined,
+                  allocation.cpuCores ? `${allocation.cpuCores} CPU` : undefined,
+                  allocation.memoryGB ? `${allocation.memoryGB} GB RAM` : undefined,
+                  allocation.gpu?.length
+                    ? `GPU ${allocation.gpu.map((gpu) => `${gpu.type} x${gpu.count}`).join(", ")}`
+                    : undefined,
+                  allocation.storageGB ? `${allocation.storageGB} GB storage` : undefined,
+                  allocation.mount ? `mount=${allocation.mount}` : undefined,
+                  allocation.taskRoot ? `taskRoot=${allocation.taskRoot}` : undefined,
+                  allocation.path ? `path=${allocation.path}` : undefined,
+                ]
+                  .filter(Boolean)
+                  .join(", "),
+              ),
+              "",
+              "Remote execution:",
+              "- The allocated compute/storage is on the machine(s) above. Use asset_exec with the matching id and accessId for commands on that machine.",
+              "- Run task work on that machine; local shell and file tools are only for orchestration.",
+              "- Put files under the allocated task directory (path/taskRoot). Do not write outside it.",
+              "- Storage allocations with mode=ro are read-only; do not modify them.",
+              "- Do not use any other asset than the ones listed above.",
+            ].join("\n")
+          : "";
+        const prompt = [
+          allocationText,
+          task.target ? `Target: ${task.target}` : "",
+          `Task:\n${task.description}`,
+        ]
+          .filter(Boolean)
+          .join("\n\n");
         await session.prompt(prompt);
         if (signal.aborted) {
           signal.throwIfAborted();

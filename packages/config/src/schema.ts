@@ -98,6 +98,12 @@ export const appConfigSchema = z.object({
     maxOutputChars: z.coerce.number().int().positive().max(100_000).default(12_000),
     auditPath: z.string().min(1).default("./data/asset-exec-audit.log"),
   }),
+  resources: z.object({
+    enabled: envBoolean.default(true),
+    probeTtlMinutes: z.coerce.number().int().positive().max(1_440).default(15),
+    probePath: z.string().min(1).default("./data/resource-probes.json"),
+    allocationsPath: z.string().min(1).default("./data/resource-allocations.json"),
+  }),
   memory: z.object({
     enabled: envBoolean.default(true),
     path: z.string().min(1).default("./data/memory"),
@@ -242,6 +248,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       timeoutSeconds: clean(env.ASSET_EXEC_TIMEOUT_SECONDS),
       maxOutputChars: clean(env.ASSET_EXEC_MAX_OUTPUT_CHARS),
       auditPath: clean(env.ASSET_EXEC_AUDIT_PATH),
+    },
+    resources: {
+      enabled: clean(env.RESOURCES_ENABLED),
+      probeTtlMinutes: clean(env.RESOURCES_PROBE_TTL_MINUTES),
+      probePath: clean(env.RESOURCES_PROBE_PATH),
+      allocationsPath: clean(env.RESOURCES_ALLOCATIONS_PATH),
     },
     memory: {
       enabled: clean(env.MEMORY_ENABLED),

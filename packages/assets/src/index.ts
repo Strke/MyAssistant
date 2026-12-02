@@ -1,5 +1,10 @@
-export type { AssetExecOptions, SecretReader } from "./exec";
-export { createAssetExecTool } from "./exec";
+export type {
+  AssetCommandOptions,
+  AssetCommandResult,
+  AssetExecOptions,
+  SecretReader,
+} from "./exec";
+export { createAssetExecTool, runAssetCommand } from "./exec";
 export { JsonAssetStore } from "./store";
 export { createAssetTools } from "./tool";
 export type {
@@ -9,6 +14,7 @@ export type {
   AssetAccessInput,
   AssetInput,
   AssetKind,
+  AssetResourcePolicy,
   AssetStatus,
   AssetStore,
   AssetStoreOptions,

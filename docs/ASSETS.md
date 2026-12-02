@@ -45,6 +45,21 @@ data/vault.enc     密钥值，AES-256-GCM 加密，主密钥在 macOS Keychain
 
 `secretKind`：`ssh_key`、`password`、`token`、`certificate`、`other`。
 
+资产还可以带资源策略（硬件参数仍然由 SSH 实时探测，不写死）：
+
+```json
+{
+  "resourcePolicy": {
+    "taskRoot": "/Users/renzelin/myassistant/tasks",
+    "maxConcurrentTasks": 3,
+    "reservedCpuCores": 1,
+    "reservedMemoryGB": 2
+  }
+}
+```
+
+`taskRoot` 是任务目录根路径，必须落在要使用的磁盘挂载点内。计算/存储资源的探测、共享/独占分配和任务租约见 [`RESOURCES.md`](RESOURCES.md)。
+
 ## 创建资产
 
 ```bash
@@ -73,6 +88,25 @@ npm run assets -- add router \
   --kind router \
   --address 192.168.1.1 \
   --access-json '{"method":"https","port":443,"username":"admin","secretName":"router_admin","secretKind":"password","notes":"Web UI"}'
+```
+
+资源策略参数：
+
+```bash
+--task-root <path>      任务目录根路径
+--max-tasks <n>         最大并发任务数
+--reserve-cpu <n>       给系统预留的 CPU 核数
+--reserve-memory <n>    给系统预留的内存 GB
+```
+
+示例：
+
+```bash
+npm run assets -- update mac-mini \
+  --task-root /Users/renzelin/myassistant/tasks \
+  --max-tasks 3 \
+  --reserve-cpu 1 \
+  --reserve-memory 2
 ```
 
 ## 查看和管理

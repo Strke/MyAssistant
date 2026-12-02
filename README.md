@@ -213,6 +213,17 @@ npm run assets -- doctor
 
 Agent 可通过 `asset_list` / `asset_get` / `asset_connection` 查看有什么机器、怎么连、引用哪个密钥；这些工具不会返回密钥值。对显式标记 `exec=true` 的 SSH access，本地 agent 还可以调用 `asset_exec` 远程执行命令；私钥在工具内部从 vault 读取，不会进入模型上下文。资产里标记为 `ssh_key` 的密钥也会从 `vault_get` 中屏蔽，`asset_exec` 不会加载到钉钉会话。详细格式和安全限制见 [`docs/ASSETS.md`](docs/ASSETS.md)。
 
+资产上的 `resourcePolicy`（`taskRoot`、`maxConcurrentTasks`、`reservedCpuCores`、`reservedMemoryGB`）用于任务资源分配。CPU、内存、GPU、磁盘不写死在资产里，由 `resource_probe` 通过 SSH 实时探测：
+
+```bash
+npm run resources -- list
+npm run resources -- probe mac-mini
+npm run resources -- allocations
+npm run resources -- doctor
+```
+
+任务可以申请 `shared` 容量或 `exclusive` 整机，存储按 GB 预留并在 `taskRoot/<taskId>/` 下分配目录。不支持虚拟化、超卖、抢占和迁移；资源不足时分配失败，不会强塞。详见 [`docs/RESOURCES.md`](docs/RESOURCES.md)。
+
 ### 长期记忆文件
 
 除 RAG 外，agent 还会维护 `data/memory/` 下的长期记忆：
@@ -286,13 +297,15 @@ Assistant 使用：
 
 Dispatcher 使用：
 
-- `create_subtask(title, brief, agent, acceptance?)`
+- `create_subtask(title, brief, agent, acceptance?, resources?)`
 - `list_subtasks()`
 - `check_subtask(taskId)`
 - `cancel_subtask(taskId)`
 - `wait_for_subtasks(timeoutSeconds?)`
+- `list_resources(tags?, refresh?)`
+- `probe_resource(assetId, refresh?)`
 
-任务树持久化到 `data/tasks.json`，包含 `parentId`、`rootId`、`agentId`、`kind`。父任务只保存最终汇总，子任务保存各自结果。
+任务树持久化到 `data/tasks.json`，包含 `parentId`、`rootId`、`agentId`、`kind`。父任务只保存最终汇总，子任务保存各自结果。子任务可以声明计算/存储需求，`TaskManager` 在入队前分配、结束时释放；详见 [`docs/RESOURCES.md`](docs/RESOURCES.md)。
 
 ```bash
 TASKS_DEFAULT_AGENT=dispatcher
@@ -386,10 +399,12 @@ packages/
   channel-dingtalk/      # 钉钉 Stream 通道
   dingtalk-dws/          # DWS 网关客户端与历史消息导入
   tasks/                 # 任务外派（AgentDispatcher）
+  resources/             # 计算/存储探测、容量预留与租约
 apps/dws-watch/          # B 机实时消息监听（单聊审阅）
 docs/PLAN.md             # 架构与里程碑
 docs/DWS_GATEWAY.md      # DWS 历史导入部署说明
 docs/DWS_REVIEW.md       # DWS 实时审阅部署说明
+docs/RESOURCES.md        # 计算/存储资源探测与分配
 ```
 
 ## 当前进度

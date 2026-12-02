@@ -49,6 +49,13 @@ export interface AssetAccess {
   notes?: string;
 }
 
+export interface AssetResourcePolicy {
+  taskRoot?: string;
+  maxConcurrentTasks?: number;
+  reservedCpuCores?: number;
+  reservedMemoryGB?: number;
+}
+
 export interface Asset {
   id: string;
   name: string;
@@ -60,6 +67,7 @@ export interface Asset {
   location?: string;
   notes?: string;
   access: AssetAccess[];
+  resourcePolicy?: AssetResourcePolicy;
   createdAt: number;
   updatedAt: number;
 }
@@ -88,6 +96,7 @@ export interface AssetInput {
   location?: string;
   notes?: string;
   access?: AssetAccessInput[];
+  resourcePolicy?: AssetResourcePolicy;
 }
 
 export interface AssetStore {
