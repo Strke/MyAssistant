@@ -18,6 +18,7 @@ const SAFE_TOOLS = new Set([
   "vault_fetch",
   "list_tasks",
   "check_task",
+  "list_agents",
 ]);
 
 const ASK_TOOLS = new Set(["vault_get", "memory_forget", "delegate_task", "cancel_task"]);

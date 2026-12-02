@@ -33,8 +33,12 @@ packages/
   core/                 # pi SDK 会话装配、事件流、system prompt、模型 provider
   rag/                  # 历史聊天知识库：存储 + 分块 + embedding + 混合检索 + 工具
   vault/                # 加密密钥库：解锁、增删改查、取用/占位符注入、审计
+  assets/               # 机器/设备资产库与 agent 工具
+  memory/               # 长期记忆文件与按需检索
+  permissions/          # 工具策略、审批队列、凭证代理
+  agents/               # agent registry 与任务路由
   channel-dingtalk/     # 钉钉 Stream 入站、去重、会话映射、出站回复
-  tasks/                # AgentDispatcher 接口 + 后端实现（外派任务）
+  tasks/                # AgentDispatcher 接口 + 后端实现 + 任务树
 ```
 
 依赖方向：`config`（无依赖）→ 各能力包 → `core` 装配 → `apps/assistant`。能力包之间不互相直接依赖，通过 `core` 组合。
@@ -116,5 +120,6 @@ packages/
 - [x] DWS 实时消息审阅（RAG + 模型判断 + 黑板推送 + 自动回复 + B 机 JSONL 记录）
 - [x] 长期记忆文件（instructions / notes / reported / progress、manifest 启动加载、memory_search）
 - [x] 权限层（tool_call 策略、审批队列、vault_fetch 凭证代理；完整 deferred resume 暂缓）
+- [x] 任务外派 v1（agent registry、任务树、dispatcher 拆解/派发/汇总、阻塞式等待）
 - [ ] 记忆后续计划：自动写回、黑板归档、Scheduler/Dreaming、索引性能、安全，见 [`MEMORY_ROADMAP.md`](MEMORY_ROADMAP.md)（暂缓）
 - [x] 黑板 prompt 收敛（只注入最近更新的 open 事项）

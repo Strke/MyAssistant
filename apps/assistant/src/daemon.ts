@@ -115,7 +115,9 @@ export async function runDaemon(options: DaemonOptions): Promise<void> {
         if (!taskManager) {
           throw new Error("Task delegation is disabled.");
         }
-        return taskManager.poll(taskId);
+        const task = await taskManager.poll(taskId);
+        const children = await taskManager.children(taskId);
+        return { ...task, children };
       },
       async taskCancel(taskId) {
         if (!taskManager) {

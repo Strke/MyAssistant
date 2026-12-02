@@ -155,6 +155,11 @@ export const appConfigSchema = z.object({
     .object({
       enabled: envBoolean.default(true),
       backend: z.enum(["local", "pi-subagent", "pi-rpc", "http-a2a"]).default("local"),
+      defaultAgent: optionalString,
+      dispatcherEnabled: envBoolean.default(true),
+      maxSubtasks: z.coerce.number().int().positive().max(50).default(8),
+      maxDepth: z.coerce.number().int().positive().max(5).default(2),
+      dispatcherWaitSeconds: z.coerce.number().int().positive().max(600).default(300),
       path: z.string().min(1).default("./data/tasks.json"),
       sessionDir: z.string().min(1).default("./data/task-sessions"),
       concurrency: z.coerce.number().int().positive().max(16).default(2),
@@ -294,6 +299,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     tasks: {
       enabled: clean(env.TASKS_ENABLED),
       backend: clean(env.TASKS_BACKEND),
+      defaultAgent: clean(env.TASKS_DEFAULT_AGENT),
+      dispatcherEnabled: clean(env.TASKS_DISPATCHER_ENABLED),
+      maxSubtasks: clean(env.TASKS_MAX_SUBTASKS),
+      maxDepth: clean(env.TASKS_MAX_DEPTH),
+      dispatcherWaitSeconds: clean(env.TASKS_DISPATCHER_WAIT_SECONDS),
       path: clean(env.TASKS_PATH),
       sessionDir: clean(env.TASKS_SESSION_DIR),
       concurrency: clean(env.TASKS_CONCURRENCY),

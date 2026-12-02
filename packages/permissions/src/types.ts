@@ -16,6 +16,7 @@ export interface PermissionRequest {
   expiresAt: number;
   toolName: string;
   argsHash: string;
+  argsPreview?: string;
   risk: RiskLevel;
   reason: string;
   status: PermissionStatus;

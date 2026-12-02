@@ -58,6 +58,7 @@ export class PermissionStore {
   async request(input: {
     toolName: string;
     argsHash: string;
+    argsPreview?: string;
     risk: PermissionRequest["risk"];
     reason: string;
   }): Promise<PermissionRequest> {
@@ -80,6 +81,7 @@ export class PermissionStore {
         expiresAt: timestamp + this.ttlMinutes * 60_000,
         toolName: input.toolName,
         argsHash: input.argsHash,
+        argsPreview: input.argsPreview,
         risk: input.risk,
         reason: input.reason,
         status: "pending",

@@ -30,6 +30,8 @@ describe("PermissionService", () => {
     const first = await permissions.authorize("asset_exec", { command: "uptime" });
     expect(first.effect).toBe("ask");
     expect(first.requestId).toBeTruthy();
+    const listed = await permissions.list();
+    expect(listed[0]?.argsPreview).toContain("uptime");
 
     await permissions.approve(first.requestId ?? "");
     const second = await permissions.authorize("asset_exec", { command: "uptime" });

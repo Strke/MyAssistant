@@ -268,21 +268,47 @@ VAULT_FETCH_ALLOWED_HOSTS=api.github.com,api.openai.com
 
 ### 任务外派
 
-Agent 可把耗时或独立任务交给后台 agent，使用内置工具：
+任务外派是两层调度：
 
-- `delegate_task(description, target?)`：立即返回任务 id
-- `check_task(taskId)`：查看状态和结果
-- `cancel_task(taskId)`：取消排队或运行中的任务
-- `list_tasks(status?)`：列出最近任务
-
-任务会持久化到 `data/tasks.json`，重启后未完成的任务会标记为失败，避免静默丢失。默认后端 `local` 会在独立的 pi 子 session 中执行任务；也支持：
-
-```bash
-TASKS_BACKEND=pi-rpc           # 独立的 pi RPC 子进程，TASKS_PI_RPC_CLI 可覆盖 CLI 路径
-TASKS_BACKEND=http-a2a         # 转发到 TASKS_HTTP_URL，POST 创建、GET 轮询、DELETE 取消
+```text
+Assistant Agent
+  → Dispatcher Agent（拆解、派发、等待、汇总）
+    → Worker Agent(s)
 ```
 
-其他配置：`TASKS_CONCURRENCY`（默认 2）、`TASKS_TIMEOUT_MINUTES`（默认 30）、`TASKS_MAX_RECORDS`（默认 500）。钉钉会话通过 `delegate_task` 创建的任务完成后，会主动推送结果到原会话。
+Assistant 使用：
+
+- `list_agents()`：查看可用 agent
+- `delegate_task(description, agent?, target?)`：默认交给 `dispatcher`
+- `check_task(taskId)`：查看父任务和子任务状态
+- `cancel_task(taskId)`：取消任务
+- `list_tasks(status?)`：列出最近任务
+
+Dispatcher 使用：
+
+- `create_subtask(title, brief, agent, acceptance?)`
+- `list_subtasks()`
+- `check_subtask(taskId)`
+- `cancel_subtask(taskId)`
+- `wait_for_subtasks(timeoutSeconds?)`
+
+任务树持久化到 `data/tasks.json`，包含 `parentId`、`rootId`、`agentId`、`kind`。父任务只保存最终汇总，子任务保存各自结果。
+
+```bash
+TASKS_DEFAULT_AGENT=dispatcher
+TASKS_DISPATCHER_ENABLED=true
+TASKS_MAX_SUBTASKS=8
+TASKS_MAX_DEPTH=2
+TASKS_DISPATCHER_WAIT_SECONDS=300
+TASKS_CONCURRENCY=2
+TASKS_TIMEOUT_MINUTES=30
+```
+
+Dispatcher 启用时并发至少为 2，否则父任务会占满唯一 slot。当前是阻塞式 dispatcher v1；完整的子任务完成事件、session 恢复和跨机器 resume 见 [`docs/TASKS.md`](docs/TASKS.md)。
+
+父任务完成会通过 `TaskManager` 更新事件推送（钉钉任务会回到原会话）；本地任务用 `list_tasks` / `check_task` 查看，`check_task(parentId)` 会同时返回 children。当前还没有独立的未读 `task_inbox`。
+
+Worker 仍支持 `local` / `pi-subagent` / `pi-rpc` / `http-a2a` 后端。钉钉会话通过 `delegate_task` 创建的任务完成后，会主动推送结果到原会话。
 
 ### 守护进程与本地 CLI
 
@@ -356,6 +382,7 @@ packages/
   assets/                # 机器/设备资产库与 agent 工具
   memory/                # 长期记忆文件与 agent 工具
   permissions/           # 权限策略、审批队列与凭证代理
+  agents/                # agent registry 与任务路由
   channel-dingtalk/      # 钉钉 Stream 通道
   dingtalk-dws/          # DWS 网关客户端与历史消息导入
   tasks/                 # 任务外派（AgentDispatcher）

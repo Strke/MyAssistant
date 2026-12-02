@@ -21,6 +21,7 @@ function formatRequest(request: PermissionRequest): string {
     `${request.id}  [${request.status}] risk=${request.risk}`,
     `  tool: ${request.toolName}`,
     `  args: ${request.argsHash.slice(0, 12)}…`,
+    request.argsPreview ? `  preview: ${request.argsPreview}` : undefined,
     `  created: ${created}`,
     `  expires: ${expires}`,
     `  reason: ${request.reason}`,

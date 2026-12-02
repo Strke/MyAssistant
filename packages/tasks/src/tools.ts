@@ -1,14 +1,17 @@
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { obj, opt, str } from "@earendil-works/pi-schema";
-import type { AgentTaskStatus, TaskService } from "./types";
+import type { AgentTaskStatus, TaskAgentInfo, TaskService } from "./types";
 
 export interface TaskToolContext {
   channel?: string;
   conversationId?: string;
+  agents?: TaskAgentInfo[];
+  defaultAgentId?: string;
 }
 
 interface DelegateTaskParams {
   description: string;
+  agent?: string;
   target?: string;
 }
 
@@ -35,18 +38,29 @@ export function createTaskTools(taskService: TaskService, context: TaskToolConte
     context.channel && context.conversationId
       ? { channel: context.channel, conversationId: context.conversationId }
       : undefined;
+  const agents = context.agents ?? taskService.listAgents?.() ?? [];
+  const defaultAgentId = context.defaultAgentId ?? taskService.defaultAgent?.() ?? agents[0]?.id;
+  const agentList = agents.length
+    ? agents.map((agent) => `${agent.id}: ${agent.name} — ${agent.description}`).join("\n")
+    : "(no named agents; use the default worker)";
 
   const delegateTask = defineTool({
     name: "delegate_task",
     label: "Delegate Task",
     description:
       "Delegate a long-running or independent task to a background agent. Returns immediately with a task id. " +
-      "After delegating, tell the user the task id; do not wait or claim it is finished. Use check_task to fetch the result later.",
+      "After delegating, tell the user the task id; do not wait or claim it is finished. Use check_task to fetch the result later. " +
+      `Available agents:\n${agentList}`,
     parameters: obj({
       description: str({
         description:
           "A complete, self-contained task brief. Include all context the sub-agent needs, expected output, and constraints.",
       }),
+      agent: opt(
+        str({
+          description: `Optional agent id. Defaults to ${defaultAgentId ?? "the default worker"}.`,
+        }),
+      ),
       target: opt(
         str({
           description:
@@ -56,8 +70,22 @@ export function createTaskTools(taskService: TaskService, context: TaskToolConte
     }),
     execute: async (_toolCallId, rawParams) => {
       const params = rawParams as DelegateTaskParams;
+      const requested = params.agent?.trim();
+      const agentId = requested || defaultAgentId;
+      if (agentId && agents.length > 0 && !agents.some((agent) => agent.id === agentId)) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Unknown agent "${agentId}". Available: ${agents.map((agent) => agent.id).join(", ")}`,
+            },
+          ],
+          details: { taskId: null, status: "failed" } as Record<string, unknown>,
+        };
+      }
       const taskId = await taskService.delegate({
         description: params.description,
+        agentId,
         target: params.target,
         notify,
       });
@@ -65,10 +93,10 @@ export function createTaskTools(taskService: TaskService, context: TaskToolConte
         content: [
           {
             type: "text",
-            text: `Task queued: ${taskId}\nIt is running in the background. Use check_task with this id to see progress or results.`,
+            text: `Task queued: ${taskId}\nAgent: ${agentId ?? "default"}\nIt is running in the background. Use check_task with this id to see progress or results.`,
           },
         ],
-        details: { taskId, status: "pending" },
+        details: { taskId, status: "pending" } as Record<string, unknown>,
       };
     },
   });
@@ -84,15 +112,23 @@ export function createTaskTools(taskService: TaskService, context: TaskToolConte
     execute: async (_toolCallId, rawParams) => {
       const params = rawParams as CheckTaskParams;
       const result = await taskService.poll(params.taskId);
+      const children = taskService.children ? await taskService.children(params.taskId) : [];
+      const childLines = children
+        .slice(0, 20)
+        .map(
+          (child) =>
+            `  - ${child.id} [${child.status}] ${child.agentId ?? "default"}: ${child.description.slice(0, 100)}`,
+        );
       const text = [
         `task: ${result.taskId}`,
         `status: ${result.status}`,
         result.error ? `error: ${result.error}` : undefined,
         result.output ? `output:\n${truncate(result.output)}` : undefined,
+        childLines.length > 0 ? `children:\n${childLines.join("\n")}` : undefined,
       ]
         .filter(Boolean)
         .join("\n");
-      return { content: [{ type: "text", text }], details: result };
+      return { content: [{ type: "text", text }], details: { ...result, children } };
     },
   });
 
@@ -152,12 +188,41 @@ export function createTaskTools(taskService: TaskService, context: TaskToolConte
       const text = tasks
         .map(
           (task) =>
-            `- ${task.id} [${task.status}] ${new Date(task.createdAt).toISOString()} ${task.description.slice(0, 120)}`,
+            `- ${task.id} [${task.status}] ${task.agentId ?? "default"} ${new Date(task.createdAt).toISOString()} ${task.description.slice(0, 120)}`,
         )
         .join("\n");
       return { content: [{ type: "text", text }], details: { tasks: tasks.length } };
     },
   });
 
-  return [delegateTask, checkTask, cancelTask, listTasks] as unknown as ToolDefinition[];
+  const listAgents = defineTool({
+    name: "list_agents",
+    label: "List Agents",
+    description:
+      "List registered task agents and their capabilities. Use this before delegating when the task might fit a specialized agent.",
+    parameters: obj({}),
+    execute: async () => {
+      if (agents.length === 0) {
+        return {
+          content: [{ type: "text", text: "No named agents registered." }],
+          details: { count: 0 },
+        };
+      }
+      const text = agents
+        .map(
+          (agent) =>
+            `- ${agent.id}: ${agent.name}\n  ${agent.description}${agent.capabilities?.length ? `\n  capabilities: ${agent.capabilities.join(", ")}` : ""}`,
+        )
+        .join("\n");
+      return { content: [{ type: "text", text }], details: { count: agents.length } };
+    },
+  });
+
+  return [
+    delegateTask,
+    checkTask,
+    cancelTask,
+    listTasks,
+    listAgents,
+  ] as unknown as ToolDefinition[];
 }

@@ -11,10 +11,12 @@ export { createTaskTools } from "./tools";
 export type {
   AgentDispatcher,
   AgentTask,
+  AgentTaskKind,
   AgentTaskResult,
   AgentTaskStatus,
   DispatcherBackend,
   NewAgentTask,
+  TaskAgentInfo,
   TaskExecutor,
   TaskNotificationTarget,
   TaskService,

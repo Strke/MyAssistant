@@ -305,4 +305,47 @@ describe("TaskManager", () => {
     expect(task.notify).toEqual({ channel: "dingtalk", conversationId: "cid" });
     await manager.close();
   });
+
+  it("tracks parent/child task trees and agent ids", async () => {
+    const manager = new TaskManager({
+      store: new JsonTaskStore(tempTaskPath()),
+      executor: new TestExecutor(),
+      backend: "local",
+      agents: [
+        { id: "worker", name: "Worker", description: "Worker agent" },
+        { id: "dispatcher", name: "Dispatcher", description: "Dispatcher agent" },
+      ],
+      defaultAgentId: "dispatcher",
+    });
+    await manager.init();
+
+    const parentId = await manager.delegate({ description: "parent", agentId: "dispatcher" });
+    const childId = await manager.delegate({
+      description: "child",
+      agentId: "worker",
+      parentId,
+      rootId: parentId,
+      kind: "subtask",
+    });
+
+    const parent = await manager.get(parentId);
+    const child = await manager.get(childId);
+    expect(parent).toMatchObject({
+      id: parentId,
+      rootId: parentId,
+      agentId: "dispatcher",
+      kind: "task",
+    });
+    expect(child).toMatchObject({
+      parentId,
+      rootId: parentId,
+      agentId: "worker",
+      kind: "subtask",
+    });
+    expect((await manager.children(parentId)).map((task) => task.id)).toEqual([childId]);
+    await expect(manager.delegate({ description: "bad", agentId: "missing" })).rejects.toThrow(
+      "Unknown task agent",
+    );
+    await manager.close();
+  });
 });

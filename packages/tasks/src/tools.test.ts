@@ -31,6 +31,17 @@ class FakeTaskService implements TaskService {
   async list(status?: AgentTaskStatus): Promise<AgentTask[]> {
     return this.tasks.filter((task) => !status || task.status === status);
   }
+
+  listAgents() {
+    return [
+      { id: "dispatcher", name: "Dispatcher", description: "Plans tasks" },
+      { id: "pi-local", name: "Local Worker", description: "Runs tasks" },
+    ];
+  }
+
+  defaultAgent(): string {
+    return "dispatcher";
+  }
 }
 
 async function runTool(
@@ -65,6 +76,24 @@ describe("createTaskTools", () => {
       description: "do it",
       notify: { channel: "dingtalk", conversationId: "cid-1" },
     });
+  });
+
+  it("routes delegation to a named agent and lists agents", async () => {
+    const service = new FakeTaskService();
+    const tools = createTaskTools(service);
+    const delegate = tools.find((tool) => tool.name === "delegate_task");
+    const agents = tools.find((tool) => tool.name === "list_agents");
+
+    const result = await runTool(delegate, {
+      description: "do it",
+      agent: "pi-local",
+    });
+    expect(result.content[0]?.text).toContain("Agent: pi-local");
+    expect(service.delegated).toMatchObject({ agentId: "pi-local" });
+
+    const listed = await runTool(agents, {});
+    expect(listed.content[0]?.text).toContain("dispatcher");
+    expect(listed.content[0]?.text).toContain("pi-local");
   });
 
   it("formats task results and rejects unknown status filters", async () => {

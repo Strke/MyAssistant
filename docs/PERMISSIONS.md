@@ -75,6 +75,7 @@ PERMISSIONS_TTL_MINUTES=30
 | -------------------------------------------------------------------- | -------------------------- |
 | `read` / `ls` / `grep` / `find`                                      | allow，敏感路径 deny       |
 | `memory_read/list/search`、`asset_list/get/connection`、`vault_list` | allow                      |
+| `list_agents`、`list_tasks`、`check_task`                            | allow                      |
 | `memory_note/progress/reported`                                      | allow                      |
 | `memory_forget`                                                      | ask                        |
 | `vault_get`                                                          | ask                        |
@@ -115,6 +116,8 @@ npm run permissions -- approve perm_xxx
 # 或
 npm run permissions -- deny perm_xxx
 ```
+
+`list` 会显示脱敏后的参数预览，例如命令、任务描述、资产 id 或文件路径；不会显示 token/password 等字段。
 
 5. 用户让 agent 重试同一个工具调用
 6. 批准后存在一次性 grant；相同工具 + 相同参数哈希的下一次调用放行

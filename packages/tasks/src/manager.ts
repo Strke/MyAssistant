@@ -6,6 +6,7 @@ import type {
   AgentTaskStatus,
   DispatcherBackend,
   NewAgentTask,
+  TaskAgentInfo,
   TaskExecutor,
   TaskService,
   TaskUpdateEvent,
@@ -17,6 +18,9 @@ export interface TaskManagerOptions {
   store: TaskStore;
   executor: TaskExecutor;
   backend: DispatcherBackend;
+  backendFor?: (agentId?: string) => DispatcherBackend;
+  agents?: TaskAgentInfo[];
+  defaultAgentId?: string;
   concurrency?: number;
   timeoutMs?: number;
   maxRecords?: number;
@@ -49,6 +53,9 @@ export class TaskManager implements TaskService {
   private readonly store: TaskStore;
   private readonly executor: TaskExecutor;
   private readonly backend: DispatcherBackend;
+  private readonly backendFor?: (agentId?: string) => DispatcherBackend;
+  private readonly agents: TaskAgentInfo[];
+  private readonly defaultAgentId: string;
   private readonly concurrency: number;
   private readonly timeoutMs: number;
   private readonly maxRecords: number;
@@ -68,6 +75,9 @@ export class TaskManager implements TaskService {
     this.store = options.store;
     this.executor = options.executor;
     this.backend = options.backend;
+    this.backendFor = options.backendFor;
+    this.agents = options.agents ?? [];
+    this.defaultAgentId = options.defaultAgentId?.trim() || "pi-local";
     this.concurrency = Math.max(1, options.concurrency ?? 2);
     this.timeoutMs = Math.max(0, options.timeoutMs ?? 30 * 60_000);
     this.maxRecords = Math.max(0, options.maxRecords ?? 500);
@@ -106,12 +116,21 @@ export class TaskManager implements TaskService {
     }
 
     const timestamp = this.now();
+    const agentId = input.agentId?.trim() || this.defaultAgentId;
+    if (this.agents.length > 0 && !this.agents.some((agent) => agent.id === agentId)) {
+      throw new Error(`Unknown task agent: ${agentId}`);
+    }
+    const id = this.idFactory(timestamp);
     const task: AgentTask = {
-      id: this.idFactory(timestamp),
+      id,
+      parentId: input.parentId,
+      rootId: input.rootId ?? input.parentId ?? id,
+      agentId,
+      kind: input.kind ?? (input.parentId ? "subtask" : "task"),
       description,
       target: input.target,
       status: "pending",
-      backend: this.backend,
+      backend: this.backendFor?.(agentId) ?? this.backend,
       createdAt: timestamp,
       updatedAt: timestamp,
       notify: input.notify,
@@ -190,6 +209,22 @@ export class TaskManager implements TaskService {
       .list()
       .filter((task) => !status || task.status === status)
       .sort((left, right) => right.createdAt - left.createdAt);
+  }
+
+  async children(parentId: string): Promise<AgentTask[]> {
+    await this.ensureReady();
+    return this.store
+      .list()
+      .filter((task) => task.parentId === parentId)
+      .sort((left, right) => left.createdAt - right.createdAt);
+  }
+
+  listAgents(): TaskAgentInfo[] {
+    return this.agents.map((agent) => structuredClone(agent));
+  }
+
+  defaultAgent(): string {
+    return this.defaultAgentId;
   }
 
   async counts(): Promise<Record<AgentTaskStatus, number>> {

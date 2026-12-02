@@ -1,13 +1,16 @@
 import { dirname, resolve } from "node:path";
+import { AgentRegistry, RoutingTaskExecutor } from "@myassistant/agents";
 import type { AppConfig } from "@myassistant/config";
 import { createPiSubagentExecutor, type Logger } from "@myassistant/core";
 import {
   createHttpTaskExecutor,
   createPiRpcExecutor,
+  type DispatcherBackend,
   JsonTaskStore,
   type TaskExecutor,
   TaskManager,
 } from "@myassistant/tasks";
+import { DispatcherExecutor } from "./dispatcher";
 
 export interface OpenTaskManagerOptions {
   onError?: (error: unknown) => void;
@@ -43,6 +46,17 @@ function createExecutor(config: AppConfig, logger?: Logger): TaskExecutor {
   }
 }
 
+function workerIdFor(backend: DispatcherBackend): string {
+  switch (backend) {
+    case "http-a2a":
+      return "remote-a2a";
+    case "pi-rpc":
+      return "pi-rpc";
+    default:
+      return "pi-local";
+  }
+}
+
 export async function openTaskManager(
   config: AppConfig,
   options: OpenTaskManagerOptions = {},
@@ -51,15 +65,86 @@ export async function openTaskManager(
     return undefined;
   }
 
+  const { logger } = options;
+  const registry = new AgentRegistry();
+  const workerId = workerIdFor(config.tasks.backend);
+  registry.register({
+    id: workerId,
+    name: workerId === "pi-local" ? "Local Pi Worker" : `${workerId} worker`,
+    description: `Default worker using the ${config.tasks.backend} task backend.`,
+    capabilities: ["coding", "files", "shell"],
+    executor: createExecutor(config, logger),
+    backend: config.tasks.backend,
+  });
+
+  let dispatcher: DispatcherExecutor | undefined;
+  if (config.tasks.dispatcherEnabled) {
+    const workers = registry.infos();
+    dispatcher = new DispatcherExecutor({
+      config,
+      workers,
+      maxSubtasks: config.tasks.maxSubtasks,
+      maxDepth: config.tasks.maxDepth,
+      waitSeconds: config.tasks.dispatcherWaitSeconds,
+      logger,
+    });
+    registry.register({
+      id: "dispatcher",
+      name: "Task Dispatcher",
+      description:
+        "Decomposes a task into subtasks, dispatches them to workers, waits for results and writes a final report.",
+      capabilities: ["planning", "delegation", "task-tree"],
+      executor: dispatcher,
+      backend: "pi-subagent",
+    });
+  }
+
+  const requestedDefault = config.tasks.defaultAgent?.trim();
+  const fallbackDefault = config.tasks.dispatcherEnabled ? "dispatcher" : workerId;
+  const defaultAgentId =
+    requestedDefault && registry.get(requestedDefault) ? requestedDefault : fallbackDefault;
+  if (requestedDefault && requestedDefault !== defaultAgentId) {
+    logger?.warn(
+      { requestedDefault, defaultAgentId },
+      "TASKS_DEFAULT_AGENT is not registered; using fallback",
+    );
+  }
+  if (!registry.get(defaultAgentId)) {
+    throw new Error(`Default task agent is not registered: ${defaultAgentId}`);
+  }
+
+  const dispatcherEnabled = Boolean(dispatcher);
+  const requestedConcurrency = config.tasks.concurrency;
+  const concurrency = Math.max(dispatcherEnabled ? 2 : 1, requestedConcurrency);
+  if (dispatcherEnabled && requestedConcurrency < 2) {
+    logger?.warn(
+      { requestedConcurrency, concurrency },
+      "TASKS_CONCURRENCY must be at least 2 when the dispatcher is enabled; raising it",
+    );
+  }
+
   const manager = new TaskManager({
     store: new JsonTaskStore(resolve(config.tasks.path)),
-    executor: createExecutor(config, options.logger),
+    executor: new RoutingTaskExecutor(registry, defaultAgentId),
     backend: config.tasks.backend,
-    concurrency: config.tasks.concurrency,
+    backendFor: (agentId) => registry.backendFor(agentId ?? defaultAgentId),
+    agents: registry.infos(),
+    defaultAgentId,
+    concurrency,
     timeoutMs: config.tasks.timeoutMinutes * 60_000,
     maxRecords: config.tasks.maxRecords,
     onError: options.onError,
   });
   await manager.init();
+  dispatcher?.setTaskService(manager);
+  logger?.info(
+    {
+      defaultAgentId,
+      agents: registry.infos().map((agent) => agent.id),
+      concurrency,
+      dispatcher: dispatcherEnabled,
+    },
+    "task agents registered",
+  );
   return manager;
 }
