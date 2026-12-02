@@ -115,4 +115,5 @@ packages/
 - [x] DWS 历史聊天导入（B 机只读网关、Tailscale、群白名单、openMessageId 去重、增量同步）
 - [x] DWS 实时消息审阅（RAG + 模型判断 + 黑板推送 + 自动回复 + B 机 JSONL 记录）
 - [x] 长期记忆文件（instructions / notes / reported / progress、manifest 启动加载、memory_search）
+- [ ] 记忆后续计划：自动写回、黑板归档、Scheduler/Dreaming、索引性能、安全，见 [`MEMORY_ROADMAP.md`](MEMORY_ROADMAP.md)（暂缓）
 - [x] 黑板 prompt 收敛（只注入最近更新的 open 事项）

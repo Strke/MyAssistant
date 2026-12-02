@@ -159,7 +159,13 @@ MEMORY_MANIFEST_LIMIT=24
 
 ## 还没做的部分
 
-- Dreaming：定期离线合并、去重、标记过时
-- 任务完成/消息发送后自动写 progress/reported
-- `index.json` 目前是 JSON；记忆规模大了可以换成 SQLite FTS5
-- 记忆文件加密（当前 `0600` 明文，密钥仍在 vault）
+后续计划已经单独记录在 [`MEMORY_ROADMAP.md`](MEMORY_ROADMAP.md)：
+
+- P0：任务/发送/compaction 自动写回
+- P1：黑板归档与合并
+- P2：Scheduler + Dreaming
+- P3：索引性能（SQLite FTS5/增量）
+- P4：记忆安全
+- P5：memory_read 预算
+
+当前暂缓实施，先做其他事情。
