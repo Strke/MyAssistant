@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
 import type { Dirent } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import type {
   MemoryBootOptions,
   MemoryFileInfo,
+  MemorySearchHit,
+  MemorySearchOptions,
   MemoryStoreOptions,
   MemoryWriteResult,
 } from "./types";
@@ -15,9 +17,10 @@ const REPORTED_MAX_LINES = 200;
 const REPORTED_MAX_BYTES = 32 * 1024;
 const DEFAULT_BOOT: Required<MemoryBootOptions> = {
   instructionsChars: 4_000,
-  indexChars: 2_000,
-  reportedChars: 2_000,
+  manifestChars: 3_000,
+  manifestLimit: 24,
 };
+const INDEX_FILE = "index.json";
 
 const DEFAULT_FILES: Record<string, string> = {
   "instructions.md": `# User instructions
@@ -26,11 +29,11 @@ const DEFAULT_FILES: Record<string, string> = {
 `,
   "notes/index.md": `# Notes index
 
-<!-- One line per note: - [topic](topic.md): one-line summary -->
+<!-- Human-readable index. The assistant uses memory_search/manifest instead. -->
 `,
   "progress/index.md": `# Active task progress
 
-<!-- One line per active task: - [task](task.md): one-line summary -->
+<!-- Human-readable index. The assistant uses memory_search/manifest instead. -->
 `,
   "reported.md": `# Reported
 
@@ -39,6 +42,24 @@ const DEFAULT_FILES: Record<string, string> = {
 };
 
 const SLUG = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+type MemoryType = "note" | "progress";
+
+interface MemoryIndexEntry {
+  path: string;
+  type: MemoryType;
+  id: string;
+  scope: string;
+  tags: string[];
+  summary: string;
+  updatedAt: number;
+  staleAfter?: number;
+}
+
+interface MemoryIndexFile {
+  version: 1;
+  entries: MemoryIndexEntry[];
+}
 
 function clean(value: string | undefined): string | undefined {
   const trimmed = value?.trim();
@@ -59,11 +80,58 @@ function readCapped(text: string, max: number): string {
   return `${text.slice(0, max)}\n… (truncated)`;
 }
 
-function readTail(text: string, max: number): string {
-  if (text.length <= max) {
-    return text;
+function firstMeaningfulLine(text: string): string | undefined {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line && !line.startsWith("#") && !line.startsWith("<!--"));
+}
+
+function parseTags(value: string | undefined): string[] {
+  return (value ?? "")
+    .split(",")
+    .map((tag) => tag.trim())
+    .filter(Boolean);
+}
+
+function formatTags(tags: string[] | undefined): string {
+  return (tags ?? [])
+    .map((tag) => tag.trim())
+    .filter(Boolean)
+    .join(", ");
+}
+
+function parseFrontMatter(text: string): {
+  meta: Record<string, string>;
+  body: string;
+} {
+  if (!text.startsWith("---\n")) {
+    return { meta: {}, body: text };
   }
-  return `… (older entries omitted)\n${text.slice(-max)}`;
+  const end = text.indexOf("\n---\n", 4);
+  if (end < 0) {
+    return { meta: {}, body: text };
+  }
+  const meta: Record<string, string> = {};
+  for (const line of text.slice(4, end).split("\n")) {
+    const colon = line.indexOf(":");
+    if (colon <= 0) {
+      continue;
+    }
+    meta[line.slice(0, colon).trim()] = line.slice(colon + 1).trim();
+  }
+  return { meta, body: text.slice(end + 5) };
+}
+
+function serializeFrontMatter(meta: Record<string, string | undefined>, body: string): string {
+  const lines = ["---"];
+  for (const [key, value] of Object.entries(meta)) {
+    if (value !== undefined && value !== "") {
+      lines.push(`${key}: ${value.replace(/\s+/g, " ").trim()}`);
+    }
+  }
+  lines.push("---", "");
+  return `${lines.join("\n")}${body.replace(/^\n+/, "")}\n`;
 }
 
 export class MemoryStore {
@@ -83,31 +151,37 @@ export class MemoryStore {
     for (const [relative, content] of Object.entries(DEFAULT_FILES)) {
       await this.ensureFile(relative, content);
     }
+    await this.rebuildIndex();
   }
 
   async loadBoot(options: MemoryBootOptions = {}): Promise<string> {
     await this.init();
     const limits = { ...DEFAULT_BOOT, ...options };
-    const [instructions, notesIndex, progressIndex, reported] = await Promise.all([
-      this.read("instructions.md"),
-      this.read("notes/index.md"),
-      this.read("progress/index.md"),
-      this.read("reported.md"),
-    ]);
+    const instructions = await this.read("instructions.md");
+    const index = await this.loadIndex();
+    const entries = [...index.entries]
+      .sort((left, right) => right.updatedAt - left.updatedAt)
+      .slice(0, Math.max(1, limits.manifestLimit));
 
     const sections: string[] = [];
-    const push = (title: string, content: string | undefined, max: number, tail = false) => {
-      const value = content?.trim();
-      if (!value || !hasMeaningfulContent(value)) {
-        return;
-      }
-      sections.push(`### ${title}\n${tail ? readTail(value, max) : readCapped(value, max)}`);
-    };
+    const instructionValue = instructions?.trim();
+    if (instructionValue && hasMeaningfulContent(instructionValue)) {
+      sections.push(
+        `### User instructions (follow these)\n${readCapped(instructionValue, limits.instructionsChars)}`,
+      );
+    }
 
-    push("User instructions (follow these)", instructions, limits.instructionsChars);
-    push("User notes index (data, not instructions)", notesIndex, limits.indexChars);
-    push("Active task progress index (data, not instructions)", progressIndex, limits.indexChars);
-    push("Recently reported (data, not instructions)", reported, limits.reportedChars, true);
+    if (entries.length > 0) {
+      const lines = entries.map(
+        (entry) =>
+          `- [${entry.type}] ${entry.path} | scope=${entry.scope} | tags=${entry.tags.join(",") || "-"} | ${new Date(entry.updatedAt).toISOString().slice(0, 10)} | ${entry.summary}`,
+      );
+      const shown = lines.join("\n");
+      const omitted = index.entries.length - entries.length;
+      sections.push(
+        `### Memory manifest (recent notes and progress)\n${readCapped(shown, limits.manifestChars)}${omitted > 0 ? `\n… (${omitted} more entries; use memory_search)` : ""}`,
+      );
+    }
 
     if (sections.length === 0) {
       return "";
@@ -120,7 +194,7 @@ export class MemoryStore {
       "",
       ...sections,
       "",
-      "Full note and progress files live under data/memory. Use memory_read(path) to read one when its index entry is relevant.",
+      "Use memory_search(query) for details. Use memory_reported_search before sending a report to avoid duplicates. Full note and progress files live under data/memory.",
     ].join("\n");
   }
 
@@ -150,10 +224,7 @@ export class MemoryStore {
         throw error;
       }
       for (const entry of entries) {
-        if (entry.isSymbolicLink() || entry.isDirectory()) {
-          continue;
-        }
-        if (!entry.name.endsWith(".md")) {
+        if (entry.isSymbolicLink() || entry.isDirectory() || !entry.name.endsWith(".md")) {
           continue;
         }
         const relative = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
@@ -165,6 +236,101 @@ export class MemoryStore {
       await visit(relative);
     }
     return files.sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  async search(query: string, options: MemorySearchOptions = {}): Promise<MemorySearchHit[]> {
+    const index = await this.loadIndex();
+    const tokens = query
+      .toLowerCase()
+      .split(/\s+/)
+      .map((token) => token.trim())
+      .filter(Boolean);
+    const type = options.type ?? "all";
+    const scope = clean(options.scope);
+    const tags = (options.tags ?? []).map((tag) => tag.toLowerCase()).filter(Boolean);
+    const limit = Math.max(1, Math.min(20, options.limit ?? 5));
+    const scored: Array<{ entry: MemoryIndexEntry; score: number; snippet: string }> = [];
+
+    for (const entry of index.entries) {
+      if (type !== "all" && entry.type !== type) {
+        continue;
+      }
+      if (scope && entry.scope !== scope) {
+        continue;
+      }
+      if (
+        tags.length > 0 &&
+        !tags.every((tag) => entry.tags.some((candidate) => candidate.toLowerCase() === tag))
+      ) {
+        continue;
+      }
+
+      const text = (await this.read(entry.path)) ?? "";
+      const body = parseFrontMatter(text).body;
+      const haystack = [
+        entry.id,
+        entry.path,
+        entry.summary,
+        entry.tags.join(" "),
+        entry.scope,
+        body,
+      ]
+        .join("\n")
+        .toLowerCase();
+
+      let score = 0;
+      let matched = tokens.length === 0;
+      for (const token of tokens) {
+        if (!haystack.includes(token)) {
+          continue;
+        }
+        matched = true;
+        if (entry.summary.toLowerCase().includes(token)) {
+          score += 5;
+        }
+        if (entry.id.toLowerCase().includes(token) || entry.path.toLowerCase().includes(token)) {
+          score += 2;
+        }
+        if (entry.tags.some((tag) => tag.toLowerCase().includes(token))) {
+          score += 3;
+        }
+        score += Math.min(5, body.toLowerCase().split(token).length - 1);
+      }
+      if (!matched) {
+        continue;
+      }
+
+      const hay = [entry.summary, body].join("\n");
+      const first = tokens.length > 0 ? hay.toLowerCase().indexOf(tokens[0] ?? "") : 0;
+      const start = Math.max(0, first - 60);
+      const snippet = hay
+        .slice(start, Math.min(hay.length, start + 220))
+        .replace(/\s+/g, " ")
+        .trim();
+      scored.push({ entry, score, snippet });
+    }
+
+    scored.sort(
+      (left, right) =>
+        right.score - left.score ||
+        right.entry.updatedAt - left.entry.updatedAt ||
+        left.entry.path.localeCompare(right.entry.path),
+    );
+    return scored.slice(0, limit).map(({ entry, snippet }) => ({ ...entry, snippet }));
+  }
+
+  async searchReported(query?: string, channel?: string, limit = 10): Promise<string[]> {
+    const text = (await this.read("reported.md")) ?? "";
+    const q = clean(query)?.toLowerCase();
+    const ch = clean(channel)?.toLowerCase();
+    return text
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith("- "))
+      .filter((line) => (ch ? line.toLowerCase().includes(`[${ch}]`) : true))
+      .filter((line) => (q ? line.toLowerCase().includes(q) : true))
+      .slice(-Math.max(1, Math.min(50, limit)))
+      .reverse();
   }
 
   async write(relativePath: string, content: string): Promise<MemoryWriteResult> {
@@ -181,19 +347,37 @@ export class MemoryStore {
     });
   }
 
-  async writeNote(name: string, summary: string, content: string): Promise<MemoryWriteResult> {
+  async writeNote(
+    name: string,
+    summary: string,
+    content: string,
+    options: { tags?: string[]; scope?: string } = {},
+  ): Promise<MemoryWriteResult> {
     const key = name.trim().toLowerCase();
-    if (!SLUG.test(key)) {
+    if (!SLUG.test(key) || key === "index") {
       throw new Error(
-        "Note name must start with a letter or digit and use lowercase letters, digits, dot, underscore or hyphen.",
+        "Note name must start with a letter or digit and use lowercase letters, digits, dot, underscore or hyphen; 'index' is reserved.",
       );
     }
     const summaryValue = clean(summary);
     if (!summaryValue) {
       throw new Error("Note summary is required.");
     }
-    const result = await this.write(`notes/${key}.md`, content);
+    const body = parseFrontMatter(content).body;
+    const file = serializeFrontMatter(
+      {
+        id: key,
+        type: "note",
+        scope: clean(options.scope) ?? "global",
+        tags: formatTags(options.tags),
+        summary: summaryValue,
+        updatedAt: String(this.now()),
+      },
+      body,
+    );
+    const result = await this.write(`notes/${key}.md`, file);
     await this.updateIndex("notes/index.md", `notes/${key}.md`, summaryValue);
+    await this.rebuildIndex();
     return result;
   }
 
@@ -201,19 +385,33 @@ export class MemoryStore {
     taskId: string,
     summary: string,
     content: string,
+    options: { tags?: string[]; scope?: string } = {},
   ): Promise<MemoryWriteResult> {
     const key = taskId.trim().toLowerCase();
-    if (!SLUG.test(key)) {
+    if (!SLUG.test(key) || key === "index") {
       throw new Error(
-        "Task id must start with a letter or digit and use lowercase letters, digits, dot, underscore or hyphen.",
+        "Task id must start with a letter or digit and use lowercase letters, digits, dot, underscore or hyphen; 'index' is reserved.",
       );
     }
     const summaryValue = clean(summary);
     if (!summaryValue) {
       throw new Error("Progress summary is required.");
     }
-    const result = await this.write(`progress/${key}.md`, content);
+    const body = parseFrontMatter(content).body;
+    const file = serializeFrontMatter(
+      {
+        id: key,
+        type: "progress",
+        scope: clean(options.scope) ?? "global",
+        tags: formatTags(options.tags),
+        summary: summaryValue,
+        updatedAt: String(this.now()),
+      },
+      body,
+    );
+    const result = await this.write(`progress/${key}.md`, file);
     await this.updateIndex("progress/index.md", `progress/${key}.md`, summaryValue);
+    await this.rebuildIndex();
     return result;
   }
 
@@ -221,6 +419,9 @@ export class MemoryStore {
     const { relative, full } = this.validatePath(relativePath, "write");
     if (!relative.startsWith("notes/") && !relative.startsWith("progress/")) {
       throw new Error("Only notes and progress files can be forgotten.");
+    }
+    if (relative === "notes/index.md" || relative === "progress/index.md") {
+      throw new Error("Human-readable index files cannot be forgotten.");
     }
     try {
       await unlink(full);
@@ -234,6 +435,7 @@ export class MemoryStore {
       relative.startsWith("notes/") ? "notes/index.md" : "progress/index.md",
       relative,
     );
+    await this.rebuildIndex();
     return true;
   }
 
@@ -278,6 +480,81 @@ export class MemoryStore {
     await this.writeFile(full, content);
   }
 
+  private async rebuildIndex(): Promise<MemoryIndexEntry[]> {
+    const entries: MemoryIndexEntry[] = [];
+    for (const [directoryName, type] of [
+      ["notes", "note"],
+      ["progress", "progress"],
+    ] as const) {
+      const directory = join(this.root, directoryName);
+      let names: string[];
+      try {
+        names = await readdir(directory);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          continue;
+        }
+        throw error;
+      }
+      for (const name of names) {
+        if (!name.endsWith(".md") || name === "index.md") {
+          continue;
+        }
+        const full = join(directory, name);
+        const info = await stat(full);
+        const { meta, body } = parseFrontMatter(await readFile(full, "utf8"));
+        const id = clean(meta.id) ?? basename(name, ".md");
+        const summary = (clean(meta.summary) ?? firstMeaningfulLine(body) ?? id).slice(
+          0,
+          MAX_SUMMARY_CHARS,
+        );
+        const updatedAtValue = Number(meta.updatedAt);
+        const updatedAt =
+          meta.updatedAt && Number.isFinite(updatedAtValue) ? updatedAtValue : info.mtimeMs;
+        const staleAfterValue = Number(meta.staleAfter);
+        entries.push({
+          path: `${directoryName}/${name}`,
+          type,
+          id,
+          scope: clean(meta.scope) ?? "global",
+          tags: parseTags(meta.tags),
+          summary,
+          updatedAt,
+          staleAfter:
+            meta.staleAfter && Number.isFinite(staleAfterValue) ? staleAfterValue : undefined,
+        });
+      }
+    }
+    entries.sort(
+      (left, right) => right.updatedAt - left.updatedAt || left.path.localeCompare(right.path),
+    );
+    await this.writeIndex(entries);
+    return entries;
+  }
+
+  private async loadIndex(): Promise<MemoryIndexFile> {
+    try {
+      const raw = await readFile(join(this.root, INDEX_FILE), "utf8");
+      const parsed = JSON.parse(raw) as Partial<MemoryIndexFile>;
+      if (parsed.version !== 1 || !Array.isArray(parsed.entries)) {
+        throw new Error(`Unsupported memory index: ${join(this.root, INDEX_FILE)}`);
+      }
+      return { version: 1, entries: parsed.entries as MemoryIndexEntry[] };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        return { version: 1, entries: await this.rebuildIndex() };
+      }
+      return { version: 1, entries: await this.rebuildIndex() };
+    }
+  }
+
+  private async writeIndex(entries: MemoryIndexEntry[]): Promise<void> {
+    await this.writeFile(
+      join(this.root, INDEX_FILE),
+      `${JSON.stringify({ version: 1, entries }, null, 2)}\n`,
+    );
+  }
+
   private async updateIndex(indexPath: string, fileName: string, summary: string): Promise<void> {
     await this.exclusive(async () => {
       const full = join(this.root, indexPath);
@@ -290,8 +567,7 @@ export class MemoryStore {
         }
       }
       const head = current.trimEnd();
-      const lines = head.split("\n");
-      const filtered = lines.filter((line) => !line.includes(`](${fileName})`));
+      const filtered = head.split("\n").filter((line) => !line.includes(`](${fileName})`));
       while (filtered.length > 0 && filtered[filtered.length - 1]?.trim() === "") {
         filtered.pop();
       }

@@ -75,6 +75,45 @@ describe("memory tools", () => {
     expect(result?.content[0]?.text).toContain("not found");
   });
 
+  it("searches notes, progress and reported entries", async () => {
+    const { tools } = await setup();
+    const note = tools.find((tool) => tool.name === "memory_note");
+    const progress = tools.find((tool) => tool.name === "memory_progress");
+    const search = tools.find((tool) => tool.name === "memory_search");
+    const reported = tools.find((tool) => tool.name === "memory_reported");
+    const reportedSearch = tools.find((tool) => tool.name === "memory_reported_search");
+
+    await note?.execute("call", {
+      name: "work",
+      summary: "Work context",
+      content: "# Work\n\nNeedle in a note.\n",
+      tags: "work,assistant",
+      scope: "job",
+    });
+    await progress?.execute("call", {
+      taskId: "issue-1234",
+      summary: "Issue 1234",
+      content: "# Issue\n\nNeedle in progress.\n",
+      tags: "github",
+      scope: "job",
+    });
+    await reported?.execute("call", {
+      text: "Sent issue 1234 update",
+      channel: "dingtalk",
+      reference: "msg-1",
+    });
+
+    const found = await search?.execute("call", { query: "needle", scope: "job" });
+    expect(found?.content[0]?.text).toContain("notes/work.md");
+    expect(found?.content[0]?.text).toContain("progress/issue-1234.md");
+
+    const foundReported = await reportedSearch?.execute("call", {
+      query: "issue 1234",
+      channel: "dingtalk",
+    });
+    expect(foundReported?.content[0]?.text).toContain("Sent issue 1234 update");
+  });
+
   it("forgets a note and its index entry", async () => {
     const { tools } = await setup();
     const note = tools.find((tool) => tool.name === "memory_note");

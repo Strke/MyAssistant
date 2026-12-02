@@ -60,7 +60,7 @@ async function loadMemoryContext(config: AppConfig, logger?: Logger): Promise<st
   }
   try {
     const memory = new MemoryStore({ root: config.memory.path });
-    return await memory.loadBoot();
+    return await memory.loadBoot({ manifestLimit: config.memory.manifestLimit });
   } catch (error) {
     logger?.warn({ err: error }, "failed to load durable memory; continuing without it");
     return "";

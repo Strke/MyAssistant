@@ -44,8 +44,31 @@ describe("MemoryStore", () => {
     expect(boot).toContain("Always reply in Chinese.");
     expect(boot).toContain("notes/work.md");
     expect(boot).toContain("progress/issue-1234.md");
-    expect(boot).toContain("Sent the first update");
+    expect(boot).not.toContain("Sent the first update");
     expect(boot).not.toContain("Building MyAssistant.");
+
+    const reported = await store.searchReported("first update", "dingtalk");
+    expect(reported.join("\n")).toContain("Sent the first update");
+  });
+
+  it("searches notes and progress without loading every file into boot", async () => {
+    const { store } = setup();
+    await store.init();
+    await store.writeNote("work", "Needle work context", "# Work\n\nNeedle in the work note.\n", {
+      tags: ["job", "assistant"],
+      scope: "work",
+    });
+    await store.writeProgress("issue-1234", "Issue 1234", "# Issue 1234\n\nNeedle in progress.\n", {
+      tags: ["github"],
+      scope: "work",
+    });
+
+    const hits = await store.search("needle", { scope: "work", limit: 5 });
+    expect(hits.map((hit) => hit.path)).toEqual(["notes/work.md", "progress/issue-1234.md"]);
+    expect(hits[0]?.snippet).toContain("Needle");
+
+    const github = await store.search("", { tags: ["github"] });
+    expect(github.map((hit) => hit.path)).toEqual(["progress/issue-1234.md"]);
   });
 
   it("updates indexes without duplicating entries", async () => {

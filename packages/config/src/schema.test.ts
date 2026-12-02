@@ -16,6 +16,7 @@ describe("loadConfig", () => {
     expect(config.assetExec.timeoutSeconds).toBe(60);
     expect(config.memory.enabled).toBe(true);
     expect(config.memory.path).toBe("./data/memory");
+    expect(config.memory.manifestLimit).toBe(24);
   });
 
   it("parses booleans and numbers from env strings", () => {

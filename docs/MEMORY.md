@@ -1,13 +1,14 @@
 # 长期记忆文件
 
-常驻 agent 的记忆分成两层：
+常驻 agent 的记忆分成三层：
 
 ```text
-data/assistant.db   RAG：历史消息、chunks、向量检索
-data/memory/        Agent 自己维护的长期记忆文件
+Markdown 文件       source of truth，人类可读、可编辑
+index.json          由文件生成的索引：path/type/scope/tags/summary/updatedAt
+Boot Manifest       每次启动只加载最近少量索引，不加载全部笔记
 ```
 
-RAG 是“可检索的历史日志”，`data/memory/` 是“以后查不到、必须留下来的东西”。
+RAG（`data/assistant.db`）仍然是历史消息检索层；`data/memory/` 是 Agent 自己维护的长期记忆。
 
 ## 目录结构
 
@@ -15,41 +16,110 @@ RAG 是“可检索的历史日志”，`data/memory/` 是“以后查不到、�
 data/memory/
   instructions.md       用户长期指令，每次启动全文加载，agent 只读
   notes/
-    index.md            笔记索引，每次启动加载
+    index.md            人类可读索引
     work.md             具体笔记，按需读取
     preferences.md
-  reported.md           已经发送/汇报过的内容，防重复
+  reported.md           已经发送/汇报过的内容
   progress/
-    index.md            活跃任务进度索引，每次启动加载
+    index.md            人类可读索引
     issue-1234.md       具体任务进度，按需读取
+  index.json            自动生成的机器索引
 ```
 
-启动时会自动创建这些文件和目录，权限为 `0600`。`instructions.md` 由用户编辑，agent 不能覆盖。
+启动时只加载：
 
-## 启动加载
+```text
+instructions.md 全文（最多 4000 字符）
+最近 N 条 memory manifest（默认 24 条，最多 3000 字符）
+```
 
-每次创建 agent session 时，会把下面内容拼到系统提示词后面：
+`notes/index.md`、`progress/index.md` 和 `reported.md` **不再每次启动全量加载**。  
+细节通过 `memory_search` + `memory_read` 按需取。
 
-1. `instructions.md` 全文（最多 4000 字符）
-2. `notes/index.md`（最多 2000 字符）
-3. `progress/index.md`（最多 2000 字符）
-4. `reported.md` 末尾（最多 2000 字符）
+## Front matter
 
-只加载索引，不加载所有笔记和进度正文。需要细节时 agent 调 `memory_read(path)`。
+`memory_note` / `memory_progress` 会自动写 front matter：
 
-这个块是固定的，放在系统提示词里；当前事件和对话历史仍然在后面，便于 prompt caching。
+```md
+---
+
+id: issue-1234
+type: progress
+scope: work
+tags: github, bug
+summary: 跟进 #1234，等待复现
+updatedAt: 1796...
+---
+
+# Issue 1234
+
+完成：已复现
+剩余：定位失败用例
+下一步：看 CI 日志
+相关：https://github.com/acme/repo/issues/1234
+```
+
+没有 front matter 的旧文件也能被索引：会用文件名、首行和文件 mtime 兜底。
 
 ## 工具
 
-- `memory_read(path)`：读 `notes/work.md`、`progress/issue-1234.md` 等
-- `memory_list()`：列出记忆文件
-- `memory_note(name, summary, content)`：写笔记并自动更新 `notes/index.md`
-- `memory_progress(taskId, summary, content)`：写任务进度并自动更新 `progress/index.md`
-- `memory_forget(path)`：删除过时笔记/进度并移除对应索引
-- `memory_reported(text, channel?, reference?)`：追记“已经汇报过”，防重复发送
+- `memory_search(query, type?, scope?, tags?, limit?)`
+  搜索 notes/progress，返回 path、summary、snippet；不会把所有正文塞进上下文。
+- `memory_read(path)`
+  读取命中的具体文件。
+- `memory_note(name, summary, content, tags?, scope?)`
+  写笔记，自动更新 `notes/index.md` 和 `index.json`。
+- `memory_progress(taskId, summary, content, tags?, scope?)`
+  写任务进度，自动更新 `progress/index.md` 和 `index.json`。
+- `memory_forget(path)`
+  删除笔记/进度并清理索引。
+- `memory_reported_search(query?, channel?, limit?)`
+  发送前查“是不是已经汇报过”。
+- `memory_reported(text, channel?, reference?)`
+  追加一条已汇报记录。
 
-`memory_read` 只能读 `instructions.md`、`reported.md`、`notes/*.md`、`progress/*.md`。  
-`instructions.md` 不允许 agent 写入。
+## 推荐工作流
+
+### 跟进任务
+
+```text
+memory_progress(
+  taskId: "issue-1234",
+  summary: "跟进 #1234，等待复现",
+  content: "# Issue 1234\n\n完成：已复现\n剩余：定位失败用例\n下一步：看 CI 日志\n相关：https://github.com/acme/repo/issues/1234",
+  tags: "github,bug",
+  scope: "work"
+)
+```
+
+下次启动 manifest 里会出现：
+
+```text
+- [progress] progress/issue-1234.md | scope=work | tags=github,bug | 2026-12-02 | 跟进 #1234，等待复现
+```
+
+### 查找细节
+
+```text
+memory_search("issue 1234 复现")
+→ progress/issue-1234.md + snippet
+
+memory_read("progress/issue-1234.md")
+→ 完整进度
+```
+
+### 避免重复汇报
+
+```text
+memory_reported_search("issue 1234", channel="dingtalk")
+→ 已发过就不发
+
+memory_reported(
+  text: "已把 #1234 修复进度发到钉钉",
+  channel: "dingtalk",
+  reference: "msg..."
+)
+```
 
 ## 写入原则
 
@@ -68,58 +138,28 @@ data/memory/
 - 密钥、token、密码（只放 vault）
 - 临时状态、无长期价值的寒暄
 
-每条笔记/进度尽量带引用：
+## Token 预算
 
 ```text
-相关：https://github.com/acme/repo/issues/1234
-消息：msg...
+instructions      ≤ 4000 字符
+manifest          ≤ 3000 字符，默认 24 条
+memory_search     只返回 top 3–5 条 snippet
+memory_read       只读命中的 1–2 个文件
 ```
 
-## 典型使用
-
-跟进 Issue：
-
-```text
-memory_progress(
-  taskId: "issue-1234",
-  summary: "跟进 #1234，等待复现",
-  content: "# Issue 1234\n\n完成：已复现\n剩余：定位失败用例\n下一步：看 CI 日志\n相关：https://github.com/acme/repo/issues/1234"
-)
-```
-
-避免重复汇报：
-
-```text
-memory_reported(
-  text: "已把 #1234 的修复进度发到钉钉",
-  channel: "dingtalk",
-  reference: "msg..."
-)
-```
-
-用户偏好：
-
-```text
-memory_note(
-  name: "preferences",
-  summary: "沟通偏好：简洁、先给结论",
-  content: "# 沟通偏好\n\n- 先给结论，再给细节\n- 不要重复已汇报内容"
-)
-```
+因此记忆文件即使有几百条，启动上下文也不会线性增长。
 
 ## 配置
 
 ```bash
 MEMORY_ENABLED=true
 MEMORY_PATH=./data/memory
+MEMORY_MANIFEST_LIMIT=24
 ```
 
 ## 还没做的部分
 
-- Dreaming：定期离线整理、合并、去重、标记过时
-- 自动从任务完成事件写 `progress/`，目前需要 agent 主动调用工具
-- `reported.md` 与任务通知/钉钉发送链路的自动联动
-- 记忆文件的全文检索
-- 记忆文件加密（当前是 `0600` 明文，密钥仍在 vault）
-
-这些会在后续迭代里补。
+- Dreaming：定期离线合并、去重、标记过时
+- 任务完成/消息发送后自动写 progress/reported
+- `index.json` 目前是 JSON；记忆规模大了可以换成 SQLite FTS5
+- 记忆文件加密（当前 `0600` 明文，密钥仍在 vault）

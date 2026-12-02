@@ -114,5 +114,5 @@ packages/
 - [x] M6 加固（pino 脱敏日志、钉钉限流/长度限制/会话回收、daemon + Unix socket + 本地 CLI、launchd、tsup 打包、测试与 CI）
 - [x] DWS 历史聊天导入（B 机只读网关、Tailscale、群白名单、openMessageId 去重、增量同步）
 - [x] DWS 实时消息审阅（RAG + 模型判断 + 黑板推送 + 自动回复 + B 机 JSONL 记录）
-- [x] 长期记忆文件（instructions / notes / reported / progress、启动索引加载、memory 工具）
+- [x] 长期记忆文件（instructions / notes / reported / progress、manifest 启动加载、memory_search）
 - [x] 黑板 prompt 收敛（只注入最近更新的 open 事项）

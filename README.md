@@ -220,12 +220,15 @@ Agent 可通过 `asset_list` / `asset_get` / `asset_connection` 查看有什么�
 ```text
 data/memory/
   instructions.md       用户长期指令，启动时全文加载，agent 只读
-  notes/index.md        用户笔记索引
-  reported.md           已汇报内容，防重复
-  progress/index.md     活跃任务进度索引
+  notes/index.md        人类可读笔记索引
+  notes/work.md         具体笔记，按需读取
+  reported.md           已汇报内容，发送前用 memory_reported_search 查
+  progress/index.md     人类可读进度索引
+  progress/issue-1234.md 具体任务进度，按需读取
+  index.json            自动生成的机器索引
 ```
 
-启动时只加载 instructions + 两个索引 + reported 末尾，细节通过 `memory_read(path)` 按需读取。agent 用 `memory_note`、`memory_progress`、`memory_reported` 在干活过程中写入，只存以后查不到的结论、承诺、偏好、进度和引用，不复制原始日志/Issue 正文。详见 [`docs/MEMORY.md`](docs/MEMORY.md)。
+启动时只加载 instructions + 最近 `MEMORY_MANIFEST_LIMIT` 条 manifest（默认 24 条），不加载全部笔记、进度或 reported。细节通过 `memory_search` 命中后再 `memory_read(path)`。agent 用 `memory_note`、`memory_progress`、`memory_reported` 在干活过程中写入，只存以后查不到的结论、承诺、偏好、进度和引用，不复制原始日志/Issue 正文。详见 [`docs/MEMORY.md`](docs/MEMORY.md)。
 
 黑板判断默认只注入最近更新的 `BLACKBOARD_PROMPT_LIMIT=20` 条 open 事项，避免旧任务把 prompt 撑大。
 

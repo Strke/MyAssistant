@@ -98,6 +98,7 @@ export const appConfigSchema = z.object({
   memory: z.object({
     enabled: envBoolean.default(true),
     path: z.string().min(1).default("./data/memory"),
+    manifestLimit: z.coerce.number().int().positive().max(100).default(24),
   }),
   daemon: z.object({
     enabled: envBoolean.default(false),
@@ -227,6 +228,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     memory: {
       enabled: clean(env.MEMORY_ENABLED),
       path: clean(env.MEMORY_PATH),
+      manifestLimit: clean(env.MEMORY_MANIFEST_LIMIT),
     },
     daemon: {
       enabled: clean(env.DAEMON_ENABLED),
