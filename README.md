@@ -333,10 +333,13 @@ npm run assistant -- status            # 查看状态、任务统计
 npm run assistant -- ping
 npm run assistant -- chat "你好"        # 单次对话（流式输出）
 npm run assistant -- chat              # 交互式对话
+npm run assistant -- chat --conversation work
 npm run assistant -- task list
 npm run assistant -- task check <id>
 npm run assistant -- shutdown
 ```
+
+每个 `--conversation` 都有独立的 session 目录、消息历史和 RAG 对话 id，互不混用；默认是 `default`。assistant 只参考当前会话里你自己的消息来模仿表达风格，不会把另一个会话的语气或上下文带过来。
 
 也可以在 `.env` 设置 `DAEMON_ENABLED=true`，让 `npm run dev` 直接进入 daemon 模式。socket 权限为 `0600`，只允许当前用户访问。
 

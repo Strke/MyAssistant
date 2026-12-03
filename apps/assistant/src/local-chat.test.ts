@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createLocalChatService, type LocalChatEventName } from "./local-chat";
 
 class FakeSession {
-  readonly sessionId = "session-1";
+  constructor(readonly sessionId = "session-1") {}
   disposed = false;
   private last = "";
   private listener: ((event: unknown) => void) | undefined;
@@ -72,6 +72,25 @@ describe("createLocalChatService", () => {
 
     service.dispose();
     expect(session.disposed).toBe(true);
+  });
+
+  it("keeps a separate session for each conversation", async () => {
+    const created: string[] = [];
+    const service = createLocalChatService({
+      config: loadConfig({}),
+      customTools: [],
+      createSession: async (conversationId) => {
+        created.push(conversationId);
+        return new FakeSession(`session-${conversationId}`) as unknown as AgentSession;
+      },
+    });
+
+    await service.chat("work", "hello", () => undefined, new AbortController().signal);
+    await service.chat("personal", "hi", () => undefined, new AbortController().signal);
+
+    expect(created).toEqual(["work", "personal"]);
+    expect(service.sessionCount()).toBe(2);
+    service.dispose();
   });
 
   it("evicts idle sessions", async () => {
