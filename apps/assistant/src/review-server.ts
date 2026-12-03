@@ -616,9 +616,13 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
       content: event.content,
       createdAt,
     };
-    await store.addMessage(record);
 
     if (event.senderIsSelf) {
+      try {
+        await store.addMessage(record);
+      } catch (error) {
+        logger?.warn({ err: error, messageId: event.messageId }, "failed to store self message");
+      }
       logger?.info(
         { messageId: event.messageId },
         "self message stored in RAG; skipped review actions and summary update",
@@ -627,10 +631,20 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
     }
 
     const ingested: IngestedEvent = { event, record, createdAt };
-    if (config.review.replyDebounceSeconds > 0 && replyPolicy(event)) {
-      return enqueue(ingested);
+    const response =
+      config.review.replyDebounceSeconds > 0 && replyPolicy(event)
+        ? await enqueue(ingested)
+        : await processEvents([ingested]);
+
+    // Add the user message only after the review succeeds. If the model or a
+    // downstream action fails, the DWS watcher can safely retry the same
+    // message id instead of the object being marked as a duplicate too early.
+    try {
+      await store.addMessage(record);
+    } catch (error) {
+      logger?.warn({ err: error, messageId: event.messageId }, "failed to store reviewed message");
     }
-    return processEvents([ingested]);
+    return response;
   };
 
   let server: Server | undefined;

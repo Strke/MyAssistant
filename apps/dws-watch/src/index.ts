@@ -13,11 +13,13 @@ export interface WatchConfig {
   selfOpenDingTalkId?: string;
   reviewUrl: string;
   reviewToken: string;
+  reviewRetries: number;
+  reviewRetryMs: number;
   logPath: string;
   restartMs: number;
 }
 
-interface EventMessage {
+export interface EventMessage {
   messageId: string;
   conversationId: string;
   chatType: string;
@@ -51,6 +53,14 @@ function envCsv(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
+function envInt(value: string | undefined, fallback: number, min: number, max: number): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, Math.floor(parsed)));
+}
+
 export function loadWatchConfig(env: NodeJS.ProcessEnv = process.env): WatchConfig {
   const reviewUrl = env.A_REVIEW_URL?.trim();
   const reviewToken = env.A_REVIEW_TOKEN?.trim();
@@ -76,6 +86,8 @@ export function loadWatchConfig(env: NodeJS.ProcessEnv = process.env): WatchConf
     selfOpenDingTalkId: env.DWS_WATCH_SELF_OPEN_DINGTALK_ID?.trim() || undefined,
     reviewUrl: reviewUrl.replace(/\/$/, ""),
     reviewToken,
+    reviewRetries: envInt(env.DWS_WATCH_REVIEW_RETRIES, 4, 0, 10),
+    reviewRetryMs: envInt(env.DWS_WATCH_REVIEW_RETRY_MS, 3_000, 250, 60_000),
     logPath: env.DWS_WATCH_LOG?.trim() ?? resolve(homedir(), "dws-watch", "reviews.jsonl"),
     restartMs: Math.max(1_000, Number(env.DWS_WATCH_RESTART_MS ?? 5_000)),
   };
@@ -238,9 +250,11 @@ async function postReview(
   }
   const body = record(payload);
   if (!response.ok || body?.success === false) {
-    throw new Error(
+    const error = new Error(
       stringValue(body?.error) ?? `A review server returned HTTP ${response.status}.`,
-    );
+    ) as Error & { status?: number };
+    error.status = response.status;
+    throw error;
   }
   return {
     duplicate: body?.duplicate === true,
@@ -253,6 +267,51 @@ async function postReview(
         ? body.batchSize
         : undefined,
   };
+}
+
+function isRetryableReviewError(error: unknown): boolean {
+  const status = (error as { status?: unknown } | undefined)?.status;
+  if (typeof status === "number") {
+    return status === 429 || status >= 500;
+  }
+  return true;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolvePromise) => {
+    const timer = setTimeout(resolvePromise, ms);
+    timer.unref?.();
+  });
+}
+
+export async function postReviewWithRetry(
+  config: WatchConfig,
+  message: EventMessage,
+  source: string,
+): Promise<Awaited<ReturnType<typeof postReview>>> {
+  let attempt = 0;
+  while (true) {
+    try {
+      return await postReview(config, message, source);
+    } catch (error) {
+      if (attempt >= config.reviewRetries || !isRetryableReviewError(error)) {
+        throw error;
+      }
+      const delay = Math.min(60_000, config.reviewRetryMs * 2 ** attempt);
+      process.stderr.write(
+        `${JSON.stringify({
+          event: "review-retry",
+          source,
+          messageId: message.messageId,
+          attempt: attempt + 1,
+          delayMs: delay,
+          error: error instanceof Error ? error.message : String(error),
+        })}\n`,
+      );
+      await sleep(delay);
+      attempt += 1;
+    }
+  }
 }
 
 export class DwsWatcher {
@@ -416,7 +475,7 @@ export class DwsWatcher {
 
     const started = Date.now();
     try {
-      const result = await postReview(this.config, message, source);
+      const result = await postReviewWithRetry(this.config, message, source);
       await appendLog(this.config.logPath, {
         receivedAt: new Date().toISOString(),
         source,

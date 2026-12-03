@@ -28,13 +28,13 @@ B 机
         ▼
 A 机
   assistant review server
-    1. 消息写入 RAG
+    1. 按 messageId 去重；此时先不写 RAG
     2. 白名单单聊按会话聚合成消息块：静默 8 秒或最长 30 秒后处理
     3. 读取该会话持久化的滚动摘要；首次没有摘要时，用最近 15 条消息生成初始摘要
     4. bge-m3 检索长期历史（topK 8）
     5. deepseek-v4.1-flash 结合“滚动摘要 + 长期检索 + 黑板 + 上一条回复”判断
     6. 如果本块已被上一条回复覆盖，只更新摘要，不再回复
-    7. 更新本地黑板；仅对白名单单聊自动回复，不推送黑板
+    7. 审阅成功后写入 RAG，更新本地黑板；仅对白名单单聊自动回复，不推送黑板
     8. 把本块消息和实际回复（如有）合并进滚动摘要并持久化
     9. 返回 decision + actions + 更新后的 conversationSummary
         │
@@ -66,12 +66,16 @@ A_REVIEW_URL=https://renzelinmac-mini.taild927d7.ts.net
 A_REVIEW_TOKEN=与 A 的 REVIEW_TOKEN 一致
 DWS_WATCH_LOG=/Users/lin/dws-watch/reviews.jsonl
 DWS_WATCH_RESTART_MS=5000
+DWS_WATCH_REVIEW_RETRIES=4
+DWS_WATCH_REVIEW_RETRY_MS=3000
 DWS_WATCH_SELF_OPEN_DINGTALK_ID=当前用户自己的openDingTalkId
 DWS_WATCH_IGNORE_SENDERS=邮箱助手,钉钉助手,钉钉小秘书
 DWS_WATCH_IGNORE_OPEN_IDS=
 ```
 
 `DWS_WATCH_GROUPS` 是群 `openConversationId`，多个用逗号分隔。当前只监听单聊：`DWS_WATCH_GROUPS` 留空，`DWS_WATCH_DMS=all`。如需恢复某个群，把群 id 填回并重启 watcher。
+
+B 对 A 的 502、连接失败、超时和 429 会自动重试，默认 4 次，间隔 3s / 6s / 12s / 24s。重试时会在 `watch.err.log` 写 `review-retry` 事件。A 只在审阅成功后把消息写入 RAG，所以失败后的重试不会被当成 duplicate 跳过；如果回复已经发出但响应丢失，重试会命中 duplicate，不会重复回复。
 
 launchd：
 
@@ -289,7 +293,7 @@ A 处理失败时也会写一条记录，带 `error` 字段，方便排查。
 
 - 当前仅对白名单单聊自动回复；其他单聊和所有群不回复；黑板只本地更新、不推送；消息仍进入 RAG、更新滚动摘要并写审阅日志
 - 白名单单聊会等待消息块：静默 8 秒或最长 30 秒后处理，一块只回复一次
-- 回复后 180 秒内的续聊会先判断是否已被上一条回复覆盖；覆盖则不再回复
+- 回复后 180 秒内的续聊会先判断是否已被上一条回复覆盖；覆盖则不再回复。`coveredByPreviousReply=true` 是主动跳过，不是后台报错
 - 上一条回复持久化在 `data/reply-blocks.json`
 - 当前只监听单聊；群聊默认关闭，需要在 `DWS_WATCH_GROUPS` 显式加回并重启 watcher
 - 单聊由 `DWS_WATCH_DMS=all` 开启
