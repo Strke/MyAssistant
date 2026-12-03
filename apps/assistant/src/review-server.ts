@@ -35,6 +35,8 @@ interface ReviewEvent {
   chatType?: string;
   sender?: string;
   senderOpenDingTalkId?: string;
+  currentUserName?: string;
+  currentUserOpenDingTalkId?: string;
   content: string;
   createdAt?: number;
   source?: string;
@@ -113,6 +115,8 @@ function normalizeEvent(value: unknown): ReviewEvent {
     chatType: stringValue(record.chatType),
     sender: stringValue(record.sender),
     senderOpenDingTalkId: stringValue(record.senderOpenDingTalkId),
+    currentUserName: stringValue(record.currentUserName),
+    currentUserOpenDingTalkId: stringValue(record.currentUserOpenDingTalkId),
     content,
     createdAt,
     source: stringValue(record.source),
@@ -211,6 +215,7 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
   const loadConversationSummary = async (
     conversationId: string,
     excludeMessageIds: Set<string>,
+    currentUser?: string,
   ): Promise<string> => {
     try {
       const existing = await summaries.get(conversationId);
@@ -229,7 +234,7 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
         return "";
       }
       const generated = capSummary(
-        (await engine.summarizeConversation(prior.map(toReviewMessage))).trim(),
+        (await engine.summarizeConversation(prior.map(toReviewMessage), currentUser)).trim(),
         config.review.summaryMaxChars,
       );
       if (generated) {
@@ -248,10 +253,15 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
   const mergeConversationSummary = async (
     conversationId: string,
     messages: ReviewConversationMessage[],
+    currentUser?: string,
   ): Promise<string> => {
     try {
       const updated = await summaries.update(conversationId, async (current) => {
-        const next = await engine.updateConversationSummary({ previousSummary: current, messages });
+        const next = await engine.updateConversationSummary({
+          previousSummary: current,
+          messages,
+          currentUser,
+        });
         return capSummary(next, config.review.summaryMaxChars);
       });
       return updated ?? "";
@@ -297,6 +307,15 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
       },
     );
 
+  const currentUserLabel = (event: ReviewEvent): string | undefined => {
+    const name = event.currentUserName ?? config.review.selfName;
+    const id = event.currentUserOpenDingTalkId ?? config.review.selfOpenDingTalkId;
+    if (!name && !id) {
+      return undefined;
+    }
+    return [name, id ? `openDingTalkId=${id}` : undefined].filter(Boolean).join(" / ");
+  };
+
   const rememberBlock = async (
     conversationId: string,
     text: string,
@@ -324,7 +343,12 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
     }
     const conversationId = primary.record.conversationId;
     const excludeMessageIds = new Set(ingested.map((item) => item.record.id));
-    const summaryUsed = await loadConversationSummary(conversationId, excludeMessageIds);
+    const currentUser = currentUserLabel(primary.event);
+    const summaryUsed = await loadConversationSummary(
+      conversationId,
+      excludeMessageIds,
+      currentUser,
+    );
     const content = combineContent(ingested);
     const replyAllowed = replyPolicy(primary.event);
     const block = replyAllowed ? blocks.get(conversationId) : undefined;
@@ -371,9 +395,11 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
       decision = await engine.judge({
         conversationSummary: summaryUsed,
         previousReply,
+        currentUser,
         message: {
           content,
           sender: primary.event.sender,
+          senderOpenDingTalkId: primary.event.senderOpenDingTalkId,
           conversationId: primary.event.conversationId,
           chatType: primary.event.chatType,
           createdAt: primary.createdAt,
@@ -382,6 +408,7 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
           content: hit.content,
           createdAt: hit.createdAt,
           conversationId: hit.conversationId,
+          sender: hit.sender,
         })),
         blackboardItems,
         blackboardOmitted,
@@ -400,6 +427,7 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
       const conversationSummary = await mergeConversationSummary(
         conversationId,
         ingested.map(toSummaryMessage),
+        currentUser,
       );
       logger?.info(
         {
@@ -500,7 +528,11 @@ export async function createReviewServer(options: ReviewServerOptions): Promise<
         createdAt: Date.now(),
       });
     }
-    const conversationSummary = await mergeConversationSummary(conversationId, summaryMessages);
+    const conversationSummary = await mergeConversationSummary(
+      conversationId,
+      summaryMessages,
+      currentUser,
+    );
 
     logger?.info(
       {

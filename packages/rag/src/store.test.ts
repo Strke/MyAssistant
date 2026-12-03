@@ -12,6 +12,7 @@ describe("SqliteRagStore", () => {
         id: "m1",
         conversationId: "c1",
         role: "user",
+        sender: "林雨涛",
         channel: "local",
         content: "我喜欢喝乌龙茶，每天早上都泡一杯。",
         createdAt: 1000,
@@ -28,6 +29,7 @@ describe("SqliteRagStore", () => {
       const hits = await store.search("乌龙茶", { topK: 5 });
       expect(hits.length).toBeGreaterThan(0);
       expect(hits.some((hit) => hit.content.includes("乌龙茶"))).toBe(true);
+      expect(hits.find((hit) => hit.content.includes("乌龙茶"))?.sender).toBe("林雨涛");
     } finally {
       await store.close();
     }

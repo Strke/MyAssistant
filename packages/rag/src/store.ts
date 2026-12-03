@@ -24,6 +24,7 @@ interface ChunkRow {
   chunk_id: string;
   message_id: string;
   conversation_id: string;
+  sender?: string | null;
   content: string;
   created_at: number;
 }
@@ -223,6 +224,7 @@ export class SqliteRagStore implements RagStore {
         chunkId: row.chunk_id,
         messageId: row.message_id,
         conversationId: row.conversation_id,
+        sender: row.sender ?? undefined,
         content: row.content,
         score,
         createdAt: row.created_at,
@@ -324,9 +326,11 @@ export class SqliteRagStore implements RagStore {
     const placeholders = rowids.map(() => "?").join(", ");
     const rows = this.db
       .prepare(
-        `SELECT vec_rowid AS rowid, id AS chunk_id, message_id, conversation_id, content, created_at
-         FROM chunks
-         WHERE vec_rowid IN (${placeholders})`,
+        `SELECT c.vec_rowid AS rowid, c.id AS chunk_id, c.message_id, c.conversation_id,
+                m.sender, c.content, c.created_at
+         FROM chunks c
+         LEFT JOIN messages m ON m.id = c.message_id
+         WHERE c.vec_rowid IN (${placeholders})`,
       )
       .all(...rowids) as ChunkRow[];
     const byRowid = new Map(rows.map((row) => [row.rowid, row]));
@@ -359,20 +363,22 @@ export class SqliteRagStore implements RagStore {
     const filters: string[] = [];
     const params: Array<string | number> = [`%${escapeLike(query)}%`];
     if (options.conversationId) {
-      filters.push("conversation_id = ?");
+      filters.push("c.conversation_id = ?");
       params.push(options.conversationId);
     }
     if (options.since !== undefined) {
-      filters.push("created_at >= ?");
+      filters.push("c.created_at >= ?");
       params.push(options.since);
     }
     params.push(limit);
 
     return this.db
       .prepare(
-        `SELECT rowid, id AS chunk_id, message_id, conversation_id, content, created_at
-         FROM chunks
-         WHERE content LIKE ? ESCAPE '\\'
+        `SELECT c.rowid AS rowid, c.id AS chunk_id, c.message_id, c.conversation_id,
+                m.sender, c.content, c.created_at
+         FROM chunks c
+         LEFT JOIN messages m ON m.id = c.message_id
+         WHERE c.content LIKE ? ESCAPE '\\'
          ${filters.map((filter) => `AND ${filter}`).join(" ")}
          LIMIT ?`,
       )
@@ -404,9 +410,11 @@ export class SqliteRagStore implements RagStore {
     try {
       return this.db
         .prepare(
-          `SELECT c.rowid AS rowid, c.id AS chunk_id, c.message_id, c.conversation_id, c.content, c.created_at
+          `SELECT c.rowid AS rowid, c.id AS chunk_id, c.message_id, c.conversation_id,
+                  m.sender, c.content, c.created_at
            FROM chunks_fts
            JOIN chunks c ON c.rowid = chunks_fts.rowid
+           LEFT JOIN messages m ON m.id = c.message_id
            WHERE chunks_fts MATCH ?
            ${filters.map((filter) => `AND ${filter}`).join(" ")}
            ORDER BY bm25(chunks_fts)

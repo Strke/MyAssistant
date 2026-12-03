@@ -147,10 +147,14 @@ describe("loadWatchConfig", () => {
       DWS_WATCH_DMS: "all",
       DWS_WATCH_LOG: "/tmp/reviews.jsonl",
       DWS_WATCH_IGNORE_SENDERS: "邮箱助手, 钉钉助手",
+      DWS_WATCH_SELF_NAME: "林仁泽",
+      DWS_WATCH_SELF_OPEN_DINGTALK_ID: "self-1",
     });
     expect(config.groups).toEqual(["cid-1", "cid-2"]);
     expect(config.watchAllDirect).toBe(true);
     expect([...config.ignoreSenders]).toEqual(["邮箱助手", "钉钉助手"]);
+    expect(config.selfName).toBe("林仁泽");
+    expect(config.selfOpenDingTalkId).toBe("self-1");
     expect(config.reviewUrl).toBe("https://a.example");
     expect(config.logPath).toBe("/tmp/reviews.jsonl");
     expect(config.reviewRetries).toBe(4);

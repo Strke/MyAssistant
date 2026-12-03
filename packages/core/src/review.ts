@@ -8,6 +8,7 @@ export interface ReviewMemoryHit {
   content: string;
   createdAt: number;
   conversationId: string;
+  sender?: string;
 }
 
 export interface ReviewConversationMessage {
@@ -23,6 +24,7 @@ export interface ReviewInput {
   message: {
     content: string;
     sender?: string;
+    senderOpenDingTalkId?: string;
     conversationId: string;
     chatType?: string;
     createdAt?: number;
@@ -59,7 +61,10 @@ export interface ReviewDecision {
 
 export interface ReviewEngine {
   judge(input: ReviewInput): Promise<ReviewDecision>;
-  summarizeConversation(messages: ReviewConversationMessage[]): Promise<string>;
+  summarizeConversation(
+    messages: ReviewConversationMessage[],
+    currentUser?: string,
+  ): Promise<string>;
   updateConversationSummary(input: ReviewSummaryInput): Promise<string>;
   close(): Promise<void>;
 }
@@ -67,6 +72,7 @@ export interface ReviewEngine {
 export interface ReviewSummaryInput {
   previousSummary?: string;
   messages: ReviewConversationMessage[];
+  currentUser?: string;
 }
 
 export interface ReviewEngineOptions {
@@ -77,7 +83,11 @@ const SYSTEM_PROMPT = `You are a cautious reviewer for a personal assistant.
 
 The current user is the owner of this DingTalk account. You receive one new DingTalk message or a block of consecutive messages from the same sender, plus retrieved snippets from the user's memory. Your job is only to classify the message block.
 
+The current user and the sender of the new block are different people unless their openDingTalkId is identical. The account owner is the "我" side; the other party is the sender. Never attribute the sender's plans, money, work, health, relationships, possessions, preferences or feelings to the current user. Only statements whose sender matches the current user's openDingTalkId are the current user's own words.
+
 When multiple messages are listed, treat them as one consecutive block from the same sender. Do not assume the first message is the whole thought.
+
+You may receive a conversation summary and retrieved memory snippets. Read them with speaker attribution. If a summary item or memory snippet does not make clear who it belongs to, do not assume it is the current user's. When in doubt, keep the two people separate and prefer a neutral reply.
 
 Return one JSON object with exactly these fields:
 {
@@ -101,8 +111,9 @@ Rules:
   - If the new messages add a new request, correct the assistant, or need information not in the previous reply, set coveredByPreviousReply=false and judge normally.
   - When uncertain, set coveredByPreviousReply=false.
 - Pure acknowledgements, thanks, emoji, or closing remarks are related=false.
-- related=true only if the message asks the current user to do something, reports something they own or need to handle, mentions them directly, or clearly expects their reply/action.
-- Generic group chatter, other people's work, announcements unrelated to the user, and bot/automated noise are related=false.
+- related=true only if the message asks the current user to do something, reports something the current user owns or needs to handle, mentions the current user directly, or clearly expects the current user's reply/action.
+- Generic group chatter, other people's work, announcements unrelated to the current user, and bot/automated noise are related=false.
+- When writing suggestedReply, write as the current user speaking to the sender.
 - alreadyDone=true only when the memory explicitly shows this specific matter was already handled or answered. If uncertain, use false.
 - If related=false, set alreadyDone=false, blackboardAction="none", and omit suggestedReply, blackboardItem, completedTaskId.
 - If related=true and alreadyDone=false:
@@ -128,6 +139,9 @@ Write a compact structured Chinese summary. Use only the sections that have cont
 - 引用：
 
 Rules:
+- The conversation has two sides: "我" is the account owner/current user; every other name is the other party. Never merge the two people.
+- Every bullet must start with the speaker, for example "林雨涛：..." or "我：...". Never write an unattributed bullet.
+- Keep the other party's plans, money, work, health, relationships and preferences on their side. Never turn them into the owner's facts.
 - Put the newest state first when something changes.
 - Store conclusions, commitments, open loops, preferences and links/IDs.
 - Do not copy raw message text, logs or long descriptions. If detail can be looked up later, keep only a link or message id.
@@ -146,6 +160,10 @@ Use only the sections that have content:
 - 引用：
 
 Rules:
+- The conversation has two sides: "我" is the account owner/current user; every other name is the other party. Never merge the two people.
+- Every bullet must start with the speaker, for example "林雨涛：..." or "我：...". Never write an unattributed bullet.
+- Keep the other party's plans, money, work, health, relationships and preferences on their side. Never turn them into the owner's facts.
+- Preserve existing speaker labels from the previous summary. If a previous bullet is unattributed, keep it separate and do not assign it to the owner.
 - Put the newest state first when something changes.
 - Keep facts that are still relevant; remove details that are clearly superseded or can be looked up elsewhere.
 - Store conclusions, commitments, open loops, preferences and links/IDs. Do not copy raw logs or long issue bodies.
@@ -164,7 +182,8 @@ function formatHits(hits: ReviewMemoryHit[]): string {
   return hits
     .map((hit, index) => {
       const date = new Date(hit.createdAt).toISOString();
-      return `[${index + 1}] ${date} (${hit.conversationId})\n${truncate(hit.content, 800)}`;
+      const sender = hit.sender ? ` sender=${hit.sender}` : "";
+      return `[${index + 1}] ${date} (${hit.conversationId})${sender}\n${truncate(hit.content, 800)}`;
     })
     .join("\n\n");
 }
@@ -327,7 +346,9 @@ export async function createReviewEngine(
             `New DingTalk message(s):`,
             `chat_type: ${input.message.chatType ?? "unknown"}`,
             `conversation_id: ${input.message.conversationId}`,
+            `current_user: ${input.currentUser ?? "the owner of this DingTalk account"}`,
             `sender: ${input.message.sender ?? "unknown"}`,
+            `sender_open_dingtalk_id: ${input.message.senderOpenDingTalkId ?? "unknown"}`,
             `time: ${new Date(input.message.createdAt ?? Date.now()).toISOString()}`,
             "",
             truncate(input.message.content, config.review.maxContentChars),
@@ -362,13 +383,21 @@ export async function createReviewEngine(
         throw error;
       }
     },
-    async summarizeConversation(messages: ReviewConversationMessage[]): Promise<string> {
+    async summarizeConversation(
+      messages: ReviewConversationMessage[],
+      currentUser?: string,
+    ): Promise<string> {
       if (messages.length === 0) {
         return "";
       }
       return completeText(
         SUMMARY_PROMPT,
-        `Recent conversation:\n${formatConversation(messages)}`,
+        [
+          `Current user/account owner: ${currentUser ?? "the owner of this DingTalk account"}`,
+          "",
+          "Recent conversation:",
+          formatConversation(messages),
+        ].join("\n"),
         "Conversation summarizer",
       );
     },
@@ -380,6 +409,8 @@ export async function createReviewEngine(
       const text = await completeText(
         UPDATE_SUMMARY_PROMPT,
         [
+          `Current user/account owner: ${input.currentUser ?? "the owner of this DingTalk account"}`,
+          "",
           "Previous summary:",
           previous || "(none)",
           "",

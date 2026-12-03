@@ -10,6 +10,7 @@ export interface WatchConfig {
   watchAllDirect: boolean;
   ignoreSenders: Set<string>;
   ignoreOpenIds: Set<string>;
+  selfName?: string;
   selfOpenDingTalkId?: string;
   reviewUrl: string;
   reviewToken: string;
@@ -83,6 +84,7 @@ export function loadWatchConfig(env: NodeJS.ProcessEnv = process.env): WatchConf
       envCsv(env.DWS_WATCH_IGNORE_SENDERS).map((value) => value.toLowerCase()),
     ),
     ignoreOpenIds: new Set(envCsv(env.DWS_WATCH_IGNORE_OPEN_IDS)),
+    selfName: env.DWS_WATCH_SELF_NAME?.trim() || undefined,
     selfOpenDingTalkId: env.DWS_WATCH_SELF_OPEN_DINGTALK_ID?.trim() || undefined,
     reviewUrl: reviewUrl.replace(/\/$/, ""),
     reviewToken,
@@ -238,6 +240,8 @@ async function postReview(
       content: message.content,
       createdAt: message.createdAt,
       senderIsSelf: message.senderIsSelf,
+      currentUserName: config.selfName,
+      currentUserOpenDingTalkId: config.selfOpenDingTalkId,
     }),
     signal: AbortSignal.timeout(240_000),
   });

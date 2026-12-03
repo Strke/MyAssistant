@@ -21,6 +21,7 @@ export interface MemoryHit {
   chunkId: string;
   messageId: string;
   conversationId: string;
+  sender?: string;
   content: string;
   score: number;
   createdAt: number;

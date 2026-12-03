@@ -68,6 +68,7 @@ DWS_WATCH_LOG=/Users/lin/dws-watch/reviews.jsonl
 DWS_WATCH_RESTART_MS=5000
 DWS_WATCH_REVIEW_RETRIES=4
 DWS_WATCH_REVIEW_RETRY_MS=3000
+DWS_WATCH_SELF_NAME=林仁泽
 DWS_WATCH_SELF_OPEN_DINGTALK_ID=当前用户自己的openDingTalkId
 DWS_WATCH_IGNORE_SENDERS=邮箱助手,钉钉助手,钉钉小秘书
 DWS_WATCH_IGNORE_OPEN_IDS=
@@ -102,6 +103,8 @@ REVIEW_ENABLED=true
 REVIEW_HOST=127.0.0.1
 REVIEW_PORT=8788
 REVIEW_TOKEN=随机长字符串
+REVIEW_SELF_NAME=林仁泽
+REVIEW_SELF_OPEN_DINGTALK_ID=当前用户自己的openDingTalkId
 REVIEW_TOP_K=8
 REVIEW_RECENT_MESSAGES=15
 REVIEW_SUMMARY_PATH=./data/conversation-summaries.json
@@ -120,6 +123,8 @@ BLACKBOARD_GROUP_ID=
 BLACKBOARD_MAX_COMPLETED=5
 BLACKBOARD_PROMPT_LIMIT=20
 ```
+
+B 发审阅请求时会带上账号主人的 `currentUserName` 和 `currentUserOpenDingTalkId`。A 把它们和消息的 `sender`、`senderOpenDingTalkId` 一起注入判断 prompt，并明确要求：对方（林雨涛）的计划、钱、工作、健康、关系和偏好不能算到账号主人头上；`suggestedReply` 必须以账号主人的身份写。滚动摘要也要求每条都带说话人前缀，不能写无主语条目。
 
 通过 Tailscale Serve 暴露给 tailnet：
 
@@ -219,17 +224,18 @@ data/conversation-summaries.json
 
 处理顺序：
 
-1. 新消息写入 RAG。
+1. 检查 messageId 是否已处理；此时先不写 RAG。
 2. 读取该会话已有摘要。首次没有摘要时，取同一会话最近 15 条消息（不含当前消息块）生成初始摘要。
 3. 用整块消息做长期 RAG 检索，结合滚动摘要、黑板和上一条回复进行判断。
 4. 如果本块已被上一条回复覆盖，只更新摘要，不再回复或改黑板。
 5. 否则更新本地黑板；仅对白名单单聊回复，不推送黑板。
 6. 把整块消息（以及实际发出的回复，如果有）交给模型，合并进旧摘要，覆盖保存。
-7. 自己发送的消息仍写入 RAG，但不会触发判断、回复、黑板动作或摘要更新；非白名单会话没有自动回复，因此只合并对方消息。
+7. 审阅成功后写入 RAG；失败时保留 messageId 未处理状态，B 重试时可以重新处理。
+8. 自己发送的消息仍写入 RAG，但不会触发判断、回复、黑板动作或摘要更新；非白名单会话没有自动回复，因此只合并对方消息。
 
 这样摘要会随对话持续滚动，不需要每次把最近 15 条重新压缩；`REVIEW_RECENT_MESSAGES` 只用于首次初始化摘要。
 
-摘要采用结构化字段（决定 / 承诺截止 / 未解决 / 偏好约束 / 引用），只保留结论和链接，不复制原始日志或长文本。超过 `REVIEW_SUMMARY_MAX_CHARS`（默认 800）会保留最新部分并截断。
+摘要采用结构化字段（决定 / 承诺截止 / 未解决 / 偏好约束 / 引用），每条都必须以说话人开头，例如 `林雨涛：...` 或 `我：...`。生成摘要和更新摘要的 prompt 都明确禁止把对方的情况写到账号主人名下；如果旧摘要有无主语条目，保留但不要归给账号主人。超过 `REVIEW_SUMMARY_MAX_CHARS`（默认 800）会保留最新部分并截断。
 
 每条记录返回的是本轮更新后的摘要，写入 B 的 `reviews.jsonl` 的 `conversationSummary` 字段。
 
