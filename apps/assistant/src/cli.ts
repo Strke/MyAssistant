@@ -131,11 +131,11 @@ async function main(): Promise<void> {
         }
         let value: string;
         if (filePath) {
-          value = (await readFile(filePath, "utf8")).trim();
+          value = await readFile(filePath, "utf8");
         } else {
           value = await readSecret(`Value for ${name}: `);
         }
-        if (!value) {
+        if (!value.trim()) {
           stderr.write("Empty value, nothing stored.\n");
           process.exitCode = 1;
           break;

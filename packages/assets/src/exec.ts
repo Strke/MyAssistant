@@ -146,7 +146,8 @@ async function runSsh(
   const keyPath = join(keyDir, "id_key");
   const startedAt = (options.now ?? Date.now)();
   await chmod(keyDir, 0o700);
-  await writeFile(keyPath, key, { mode: 0o600 });
+  const normalizedKey = key.endsWith("\n") ? key : `${key}\n`;
+  await writeFile(keyPath, normalizedKey, { mode: 0o600 });
   await chmod(keyPath, 0o600);
 
   const port = defaultPort(access);

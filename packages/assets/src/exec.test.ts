@@ -18,7 +18,7 @@ type ExecutableTool = {
   ) => Promise<{ content: Array<{ type: string; text?: string }>; details: unknown }>;
 };
 
-function setup(): {
+function setup(secret: string = SECRET): {
   tool: ExecutableTool;
   auditPath: string;
   store: JsonAssetStore;
@@ -38,6 +38,10 @@ if [ ! -f "$key" ]; then
   echo "missing key file" >&2
   exit 2
 fi
+if [ "$(tail -c 1 "$key" | od -An -t u1 | tr -d ' ')" != "10" ]; then
+  echo "key missing trailing newline" >&2
+  exit 3
+fi
 echo "remote-ok"
 echo "-----BEGIN OPENSSH PRIVATE KEY-----"
 echo "REMOTE-KEY-MATERIAL"
@@ -50,7 +54,7 @@ echo "-----END OPENSSH PRIVATE KEY-----"
   return {
     tool: createAssetExecTool(
       store,
-      { get: async (name) => (name === "test_key" ? SECRET : undefined) },
+      { get: async (name) => (name === "test_key" ? secret : undefined) },
       { enabled: true, timeoutMs: 5_000, maxOutputChars: 1_000, auditPath, sshBin: ssh },
     ) as unknown as ExecutableTool,
     auditPath,
@@ -95,6 +99,29 @@ describe("asset_exec", () => {
     const audit = readFileSync(auditPath, "utf8");
     expect(audit).toContain(createHash("sha256").update("echo hi").digest("hex"));
     expect(audit).not.toContain("SECRET-KEY-MATERIAL");
+  });
+
+  it("normalizes a vault key without a trailing newline", async () => {
+    const { tool, store } = setup(SECRET.trimEnd());
+    await store.init();
+    await store.save({
+      id: "test-server",
+      name: "Test",
+      addresses: ["10.0.0.5"],
+      access: [
+        {
+          id: "ssh",
+          method: "ssh",
+          username: "admin",
+          secretName: "test_key",
+          secretKind: "ssh_key",
+          execEnabled: true,
+        },
+      ],
+    });
+
+    const result = await tool.execute("call", { id: "test-server", command: "echo hi" });
+    expect(result.content[0]?.text).toContain("remote-ok");
   });
 
   it("refuses access entries without execEnabled", async () => {
